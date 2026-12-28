@@ -47,6 +47,10 @@ Six riders with four modelled outfits each (`src/skater/wardrobe.ts`). The admin
 
 `npx wrangler login`, then `npm run build` and `npx wrangler deploy --secrets-file .dev.vars`. The site appears at `emberline.<account subdomain>.workers.dev`. `.dev.vars` needs `DATABASE_URL`, `PANEL_DATABASE_URL` and `ADMIN_PEPPER`.
 
+## Short address
+
+`pages/` is a small Cloudflare Pages project (emberline-skate.pages.dev) that hands every request to the `emberline` Worker in the same account. Deploying the Worker updates both addresses; redeploy `pages/` only if the forwarder changes: `cd pages && npx wrangler pages deploy --branch main`.
+
 ## Seasons
 
 `After the rain` (blue sky, puddles, no rain), `Autumn` (dry road, falling leaves), `Monsoon` (rain, wet road). Each is one preset in `src/core/weather.ts` that drives light, sky, foliage, ground, water and weather together.

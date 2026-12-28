@@ -1,0 +1,142 @@
+import * as T from 'three';
+import type { Assets } from '../core/assets';
+import { clamp, damp, lerp, smooth } from '../core/noise';
+import { Board, DECK_TOP } from './board';
+import { HairSim, animeMaterial, loadChr, outlineMaterial } from './chr';
+
+export type CharId = 'kai' | 'toma' | 'sora' | 'mika' | 'yuki' | 'rin';
+export const CHARS: { id: CharId; name: string; line: string; board: number; tint: string }[] = [
+  { id: 'kai', name: 'Kai', line: 'Yellow bomber, loose trucks', board: 0, tint: '#ffd15c' },
+  { id: 'mika', name: 'Mika', line: 'Coral hoodie, zero brakes', board: 1, tint: '#ff7d6e' },
+  { id: 'toma', name: 'Toma', line: 'Teal windbreaker, big ollies', board: 2, tint: '#63cfc8' },
+  { id: 'yuki', name: 'Yuki', line: 'Mint tee, silver hair, cold nerves', board: 3, tint: '#c4f3e1' },
+  { id: 'sora', name: 'Sora', line: 'Sky jacket, clean lines', board: 0, tint: '#8fd0fb' },
+  { id: 'rin', name: 'Rin', line: 'Lavender hoodie, headphones on', board: 1, tint: '#cdbcff' },
+];
+export interface Pose {
+  speed: number; steer: number; lean: number; crouch: number; pushT: number; air: boolean; airT: number; vy: number;
+  flipT: number; shuvT: number; grab: boolean; grind: boolean; boardYaw: number; slide: number; bailT: number; fakie: boolean; landT: number; cheer?: number;
+}
+export const restPose = (): Pose => ({ speed: 0, steer: 0, lean: 0, crouch: 0.1, pushT: -1, air: false, airT: 0, vy: 0, flipT: -1, shuvT: -1, grab: false, grind: false, boardYaw: 0, slide: 0, bailT: -1, fakie: false, landT: 9 });
+
+const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), D2R = Math.PI / 180;
+const X = V(1), Yv = V(0, 1), Zv = V(0, 0, 1);
+const rot = (ax: T.Vector3, a: number) => new T.Quaternion().setFromAxisAngle(ax, a);
+const mt = new T.Matrix4(), bx = V(), by = V(), bz = V();
+function basis(dir: T.Vector3, pole: T.Vector3, out: T.Quaternion) {
+  bz.copy(dir).normalize(); bx.crossVectors(pole, bz); if (bx.lengthSq() < 1e-8) bx.crossVectors(Math.abs(bz.y) < 0.9 ? Yv : X, bz); bx.normalize(); by.crossVectors(bz, bx);
+  return out.setFromRotationMatrix(mt.makeBasis(bx, by, bz));
+}
+interface B { bone: T.Bone; par: string; P0: T.Vector3; L: T.Vector3; R: T.Quaternion; P: T.Vector3 }
+
+/** Anime rider driven entirely by procedural poses and two-bone IK. Local frame: +Z travel, +Y up, +X left. */
+export class SkaterRig {
+  root = new T.Group(); board: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
+  private s = { crouch: 0.1, lean: 0, steer: 0, grab: 0, fak: 0, air: 0, slide: 0, squash: 0, byaw: 0, arms: 0, speed: 0 }; private lastQ = new T.Quaternion();
+  private hl = V(0.3, 1, 0.3); private hr = V(-0.1, 1, -0.4); private hvl = V(); private hvr = V(); private t = Math.random() * 10;
+  private constructor(style: number) { this.board = new Board(style); this.root.add(this.board.g); }
+
+  static async load(a: Assets, id: CharId, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
+    const rig = new SkaterRig(CHARS.find((c) => c.id === id)!.board), c = await loadChr(a, id), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
+    c.bones.forEach((b, i) => { bones[i].position.copy(b.pos); if (b.parent >= 0) { bones[i].position.sub(c.bones[b.parent].pos); bones[b.parent].add(bones[i]); } });
+    const model = new T.Group(); model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones), map = a.tex(`char/${id}.webp`, true, false); map.flipY = false;
+    const add = (g: T.BufferGeometry, m: T.Material, order = 0) => { const o = new T.SkinnedMesh(g, m); o.bind(sk, new T.Matrix4()); o.frustumCulled = false; o.castShadow = order === 0; o.receiveShadow = order === 0; o.renderOrder = order; model.add(o); return o; };
+    const body = animeMaterial(map, rig.gust, wet); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, true), 2)); if (a.q.tier !== 'low') rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust), 1));
+    c.bones.forEach((b, i) => { if (!b.name.startsWith('hair')) rig.b[b.name] = { bone: bones[i], par: b.parent >= 0 ? c.bones[b.parent].name : '', P0: b.pos.clone(), L: bones[i].position.clone(), R: new T.Quaternion(), P: b.pos.clone() }; });
+    rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.update(0.016, restPose()); return rig;
+  }
+  /** Rivals further away use the light mesh, without outline or face layers. */
+  detail(near: boolean, line = near) { for (const m of this.meshes) m.visible = m.renderOrder === 1 ? line : near; const l = this.low; if (l) { near ? l.layers.disable(0) : l.layers.enable(0); l.castShadow = !near; } }
+  /** Mirrors only ever see the light mesh and the board. */
+  layer(n: number) { this.board.g.traverse((o) => o.layers.enable(n)); this.low?.layers.enable(n); }
+  private capture() {
+    const pole = (a: string, b: string, c: string, pv: T.Vector3) => { const A = this.b[a].P0, M = this.b[b].P0, E = this.b[c].P0; this.bind[a] = basis(M.clone().sub(A), pv, new T.Quaternion()).invert(); this.bind[b] = basis(E.clone().sub(M), pv, new T.Quaternion()).invert(); };
+    for (const s of ['L', 'R']) { pole(`${s}_thigh`, `${s}_calf`, `${s}_foot`, Zv); pole(`${s}_arm`, `${s}_fore`, `${s}_hand`, V(0, -0.15, -1)); }
+    this.footY = this.b.L_foot.P0.y; this.skinny = this.b.L_arm.P0.distanceTo(this.b.L_fore.P0) + this.b.L_fore.P0.distanceTo(this.b.L_hand.P0);
+  }
+  private fk(n: string) { const b = this.b[n], p = this.b[b.par]; b.P.copy(b.L).applyQuaternion(p.R).add(p.P); return b; }
+  /** absolute rotation in the rider's frame (bind rotations are all identity) */
+  private set(n: string, d: T.Quaternion) { const b = this.fk(n); b.R.copy(d); b.bone.quaternion.copy(this.b[b.par].R).invert().multiply(b.R); return b; }
+  private limb(a: string, b: string, target: T.Vector3, pole: T.Vector3, end: string) {
+    const A = this.fk(a).P, l1 = this.b[b].L.length(), l2 = this.b[end].L.length(), d = target.clone().sub(A), dist = clamp(d.length(), Math.abs(l1 - l2) + 0.005, (l1 + l2) * 0.997); d.normalize();
+    const pr = pole.clone().addScaledVector(d, -pole.dot(d)).normalize(), c = (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), k = Math.sqrt(Math.max(0, 1 - c * c));
+    const mid = A.clone().addScaledVector(d, l1 * c).addScaledVector(pr, l1 * k), e = A.clone().addScaledVector(d, dist), q = new T.Quaternion();
+    this.set(a, basis(mid.clone().sub(A), pr, q).multiply(this.bind[a]).clone()); this.set(b, basis(e.sub(mid), pr, q).multiply(this.bind[b]).clone()); this.fk(end);
+  }
+
+  update(dt: number, p: Pose) {
+    const s = this.s; this.t += dt; const t = this.t, bail = p.bailT >= 0;
+    s.crouch = damp(s.crouch, bail ? 0.4 : p.crouch, 11, dt); s.lean = damp(s.lean, p.lean, 9, dt); s.steer = damp(s.steer, p.steer, 7, dt); s.grab = damp(s.grab, p.grab ? 1 : 0, 11, dt);
+    s.fak = damp(s.fak, p.fakie ? 1 : 0, 8, dt); s.air = damp(s.air, p.air ? 1 : 0, 10, dt); s.slide = damp(s.slide, p.slide, 8, dt); s.byaw = damp(s.byaw, p.boardYaw, 12, dt);
+    s.squash = damp(s.squash, p.landT < 0.16 ? 0.55 : 0, p.landT < 0.16 ? 22 : 7, dt); s.speed = damp(s.speed, p.speed, 6, dt); const fast = smooth(4, 13, s.speed); s.arms = damp(s.arms, p.air || p.grind ? 1 : clamp(fast * 0.86 + Math.abs(p.steer) * 0.3 + p.crouch * 0.15), 6, dt);
+    const push = p.pushT >= 0 && !bail ? smooth(0, 0.16, p.pushT) * (1 - smooth(0.82, 1, p.pushT)) : 0;
+    const lay = bail ? smooth(0, 0.34, p.bailT) * (1 - smooth(1.4, 2.1, p.bailT)) : 0, roll = bail ? smooth(0.18, 0.85, p.bailT) * Math.PI * 2 : 0;
+    const cr = clamp(s.crouch + s.squash * (1 - s.crouch), 0, 1), wob = Math.sin(t * 2.3) * 0.012 + (Math.sin(t * 5.1) * 0.007 + Math.sin(t * 8.7) * 0.004) * Math.min(1, p.speed / 9), hang = Math.abs(s.slide);
+
+    // --- board
+    const bg = this.board.g; this.board.roll(p.air || bail ? 0 : p.speed * dt * (p.fakie ? -1 : 1));
+    let pitch = 0, brl = -s.lean * 0.16, byaw = s.slide * 0.95 + s.byaw, by_ = 0;
+    if (p.air && !p.grind) pitch = -0.5 * smooth(0, 0.07, p.airT) * (1 - smooth(0.1, 0.3, p.airT));
+    if (p.flipT >= 0) { brl += p.flipT * Math.PI * 2; by_ = -0.1 * Math.sin(p.flipT * Math.PI); } if (p.shuvT >= 0) { byaw += p.shuvT * Math.PI; by_ = -0.09 * Math.sin(p.shuvT * Math.PI); }
+    const bq = rot(Yv, byaw).multiply(rot(X, pitch)).multiply(rot(Zv, brl)), bp = V(0, by_, 0);
+    if (lay > 0) { const u = p.bailT, back = 1 - smooth(1.5, 2.15, u); bp.set(0.5 * Math.min(u, 0.8) * back, (Math.abs(Math.sin(Math.min(u, 0.95) * 6.6)) * 0.35 * Math.max(0, 1 - u)) * back, 1.7 * smooth(0, 1, u) * back); bq.multiply(rot(Zv, Math.min(u, 0.95) * 13.2 * back)).premultiply(rot(Yv, u * 2 * back)); if (u > 0.95) bq.copy(rot(Yv, 1.9 * back)); }
+    // flips pivot around the deck, not the wheels
+    const piv = V(0, 0.09, 0); bg.quaternion.copy(bq); bg.position.copy(bp).add(piv).sub(piv.clone().applyQuaternion(bq));
+    const onB = (x: number, y: number, z: number) => V(x, y, z).applyQuaternion(bg.quaternion).add(bg.position);
+
+    // --- feet. Regular stance: left foot forward, chest toward -X.
+    const lift = (p.flipT >= 0 ? Math.sin(p.flipT * Math.PI) : p.shuvT >= 0 ? Math.sin(p.shuvT * Math.PI) : 0), top = DECK_TOP + this.footY - 0.004;
+    const free = p.flipT >= 0 || p.shuvT >= 0, yawL = lerp(-58, -24, push) * D2R, yawR = lerp(-86, -14, push) * D2R;
+    const fl = free ? V(0.05, top + 0.17 * lift, 0.25) : onB(0.05, top, 0.25), fr = free ? V(0.055, top + 0.14 * lift, -0.27) : onB(0.055, top, -0.27);
+    let ql = (free ? new T.Quaternion() : bg.quaternion.clone()).multiply(rot(Yv, yawL)), qr = (free ? new T.Quaternion() : bg.quaternion.clone()).multiply(rot(Yv, yawR));
+    if (p.air && !free) { const h = pitch * 0.5; ql.multiply(rot(X, -h)); }
+    if (push > 0) {
+      const u = p.pushT, K: [number, number, number, number][] = [[0, 0.055, top, -0.27], [0.17, -0.2, 0.3, 0.08], [0.27, -0.23, 0.1, 0.3], [0.45, -0.23, 0.1, -0.08], [0.62, -0.22, 0.14, -0.46], [0.78, -0.14, 0.34, -0.55], [0.9, -0.02, 0.32, -0.34], [1, 0.055, top, -0.27]];
+      let i = 1; while (i < K.length - 1 && u > K[i][0]) i++; const k = smooth(0, 1, (u - K[i - 1][0]) / (K[i][0] - K[i - 1][0])); fr.set(lerp(K[i - 1][1], K[i][1], k), lerp(K[i - 1][2], K[i][2], k), lerp(K[i - 1][3], K[i][3], k));
+      qr = rot(Yv, yawR).multiply(rot(X, 0.75 * smooth(0.42, 0.66, u) * (1 - smooth(0.8, 0.95, u)) - 0.3 * smooth(0.12, 0.24, u) * (1 - smooth(0.26, 0.34, u))));
+    }
+    // --- hips
+    const legs = this.b.L_calf.L.length() + this.b.L_foot.L.length(), hy = top + legs * lerp(0.95, 0.36, cr) - push * 0.045, hipYaw = lerp(lerp(lerp(-62, -44, fast), -84, s.fak), -18, push) * D2R + s.slide * 0.35;
+    const face = V(Math.sin(hipYaw), 0, Math.cos(hipYaw)), hip = V(0, hy + by_ * 0.2, -0.01 + push * 0.13).addScaledVector(face, -0.012 - 0.165 * cr); hip.z -= 0.05 * cr * fast;
+    const leanA = -s.lean * 0.62; // whole-body lean about the travel axis, feet stay planted
+    const LQ = rot(Zv, leanA); hip.applyQuaternion(LQ); hip.x += wob;
+    const pitchB = lerp(0.02, 0.86, cr) + push * 0.3 + (p.air ? -0.05 : 0);
+    let dHip = LQ.clone().multiply(rot(Yv, hipYaw)).multiply(rot(X, pitchB * 0.6)), chestYaw = lerp(lerp(lerp(-44, -20, fast), -98, s.fak), -8, push) * D2R + s.steer * -0.28 + s.slide * 0.25;
+    let dChest = LQ.clone().multiply(rot(Yv, chestYaw)).multiply(rot(X, pitchB * 1.02)).multiply(rot(Zv, wob * 2 + s.steer * 0.16 + s.slide * -0.22));
+    const headYaw = lerp(-10, -158, s.fak) * D2R - s.steer * 0.35, headMax = clamp(headYaw - chestYaw, -1.25, 1.25);
+    let dHead = LQ.clone().multiply(rot(Yv, chestYaw + headMax)).multiply(rot(X, 0.02 + cr * 0.1 + (p.air && p.vy < 0 ? 0.25 : 0)));
+    if (lay > 0) {
+      const all = rot(X, 1.42 * lay), spin = rot(Zv, roll), tip = spin.multiply(all), lq = (yaw: number, x: number) => tip.clone().multiply(rot(Yv, yaw)).multiply(rot(X, x));
+      dHip = dHip.slerp(lq(-0.1, 0.12), lay); dChest = dChest.slerp(lq(0, -0.12), lay); dHead = dHead.slerp(lq(0.15, -0.35), lay);
+      hip.lerp(V(0, 0.2 + 0.24 * Math.sin(clamp(p.bailT / 0.75) * Math.PI), 0.35), lay);
+      const fq = rot(Zv, roll); fl.lerp(V(0.17, 0.02, -0.72).applyQuaternion(fq).add(V(0, 0.17, 0.35)), lay); fr.lerp(V(-0.2, 0.05, -0.58).applyQuaternion(fq).add(V(0, 0.17, 0.35)), lay); fl.y = Math.max(fl.y, 0.09); fr.y = Math.max(fr.y, 0.09);
+      ql = ql.slerp(tip.clone().multiply(rot(X, 0.7)), lay); qr = qr.slerp(tip.clone().multiply(rot(X, 0.6)), lay);
+    }
+
+    // --- write the spine
+    const cm = 1, hp = this.b.hips; hp.P.copy(hip); hp.R.copy(dHip); hp.bone.position.copy(hip); hp.bone.quaternion.copy(dHip);
+    this.set('spine', dHip.clone().slerp(dChest, 0.3)); this.set('chest', dHip.clone().slerp(dChest, 0.65)); this.set('upperChest', dChest); this.set('neck', dChest.clone().slerp(dHead, 0.45)); this.set('head', dHead);
+    // --- legs
+    const kneeL = V(-0.75, 0.15, 0.72).applyQuaternion(LQ), kneeR = V(-0.95, 0.1, lerp(-0.12, 0.8, push)).applyQuaternion(LQ);
+    if (lay > 0) { const k = V(0, -0.8, 0.3).applyQuaternion(rot(Zv, roll)); kneeL.lerp(k, lay); kneeR.lerp(k, lay); }
+    this.limb('L_thigh', 'L_calf', fl.multiplyScalar(cm), kneeL, 'L_foot'); this.set('L_foot', ql); this.limb('R_thigh', 'R_calf', fr.multiplyScalar(cm), kneeR, 'R_foot'); this.set('R_foot', qr);
+    // --- arms: soft springs toward pose targets so they trail and settle naturally
+    const a = s.arms, sw = push * Math.sin(p.pushT * Math.PI * 2);
+    const A = this.skinny, tl = V(lerp(0.26, 0.93, a) * A, lerp(-0.86, -0.06, a) * A + 0.05 * cr, lerp(0.2, 0.16, a) * A), tr = V(-lerp(0.26, 0.93, a) * A, lerp(-0.86, 0.02, a) * A + 0.05 * cr, lerp(0.18, 0.02, a) * A);
+    tl.x += s.steer * 0.08; tl.y -= s.steer * 0.12; tr.y += s.steer * 0.12; tl.z += sw * 0.32; tr.z -= sw * 0.34; tl.y += wob * 3; tr.y -= wob * 3;
+    if (p.cheer) { tl.lerp(V(0.25, 0.5 + Math.sin(t * 7) * 0.05, 0.1), p.cheer); tr.lerp(V(-0.25, 0.5 + Math.cos(t * 7) * 0.05, 0.1), p.cheer); }
+    const sh = (side: string) => this.fk(`${side}_shoulder`).P.clone().add(V(side === 'L' ? 0.09 : -0.09, 0, 0).applyQuaternion(dChest));
+    this.set('L_shoulder', dChest); this.set('R_shoulder', dChest);
+    const wl = tl.applyQuaternion(dChest).add(sh('L')), wr = tr.applyQuaternion(dChest).add(sh('R'));
+    if (hang > 0.15 && !bail && !p.air) { const g = smooth(0.15, 0.7, hang), sd = -Math.sign(s.slide) || 1; (sd > 0 ? wr : wl).lerp(V(-sd * 0.5, 0.16, -0.12), g * 0.85); (sd > 0 ? wl : wr).add(V(0, 0.16 * g, 0)); }
+    if (s.grab > 0.01) wr.lerp(onB(-0.11, 0.11, 0.02), s.grab);
+    if (lay > 0) { const f = rot(Zv, roll).multiply(rot(X, 1.42 * lay)); wl.lerp(V(0.25, 0.35, 0.18).applyQuaternion(f).add(sh('L')), lay); wr.lerp(V(-0.28, 0.28, 0.2).applyQuaternion(f).add(sh('R')), lay); wl.y = Math.max(wl.y, 0.05); wr.y = Math.max(wr.y, 0.05); }
+    const spr = (x: T.Vector3, v: T.Vector3, to: T.Vector3) => { if (dt > 0.1) { x.copy(to); return; } const k = 130, c = 17, h = Math.min(dt, 0.033) / 2; for (let i = 0; i < 2; i++) { v.addScaledVector(V().subVectors(to, x), k * h).multiplyScalar(Math.exp(-c * h)); x.addScaledVector(v, h); } if (x.distanceToSquared(to) > 1) { x.copy(to); v.set(0, 0, 0); } };
+    spr(this.hl, this.hvl, wl); spr(this.hr, this.hvr, wr);
+    const pl = V(0.35, -0.7, -0.75).applyQuaternion(dChest), prr = V(-0.35, -0.7, -0.75).applyQuaternion(dChest);
+    this.limb('L_arm', 'L_fore', this.hl.clone().multiplyScalar(cm), pl, 'L_hand'); this.limb('R_arm', 'R_fore', this.hr.clone().multiplyScalar(cm), prr, 'R_hand');
+    for (const h of ['L', 'R']) this.set(`${h}_hand`, this.b[`${h}_fore`].R.clone().multiply(rot(Zv, (h === 'L' ? 1 : -1) * (0.12 + 0.22 * a))));
+    // --- hair and cloth feel the apparent wind
+    this.gust.value = damp(this.gust.value, clamp(p.speed / 22 + (p.air ? 0.2 : 0)), 4, dt); const w = V(0, p.air ? -p.vy * 0.5 : 0, -(p.fakie ? -1 : 1) * Math.max(p.speed, 0)).applyQuaternion(this.root.quaternion); w.x += 0.9 + Math.sin(t * 0.7) * 0.6; const hd = this.b.head; this.hair.update(dt, hd.P, hd.R, this.root.quaternion, w, t);
+  }
+}

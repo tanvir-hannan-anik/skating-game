@@ -1,0 +1,1 @@
+import fs from 'node:fs'; const j = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')); for (const [k, v] of Object.entries(j)) { const b = Buffer.from(v, 'base64'); fs.writeFileSync(`public/assets/sky/${k}.webp`, b); console.log(k, Math.round(b.length / 1024) + ' KB'); }

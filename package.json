@@ -1,0 +1,35 @@
+{
+  "name": "emberline-skate",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "assets": "node tools/fetch-assets.mjs",
+    "db:migrate": "node db/migrate.mjs",
+    "preview": "vite build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource-variable/big-shoulders-display": "^6.0.1",
+    "@fontsource/barlow-semi-condensed": "^6.0.1",
+    "@neondatabase/serverless": "^1.2.2",
+    "@pixiv/three-vrm": "^3.7.0",
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "meshoptimizer": "^1.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.1"
+  }
+}

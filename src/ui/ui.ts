@@ -1,0 +1,102 @@
+import './style.css';
+import { best, saveBest, submitScore, topScores, type GameMode, type Row } from '../api';
+import type { Input } from '../core/input';
+import { isTouch, type Tier } from '../core/quality';
+import { CHARS, type CharId } from '../skater/rig';
+import * as K from '../race/track';
+import { SEASONS, type Season } from '../core/weather';
+
+const root = document.getElementById('ui')!;
+type Kid = Node | string | false | null | undefined;
+/** Tiny element helper; text is always set as text, never parsed as HTML. */
+export function el<T extends keyof HTMLElementTagNameMap>(tag: T, attrs: Record<string, any> = {}, ...kids: Kid[]): HTMLElementTagNameMap[T] {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (v === undefined || (v === false && !k.startsWith('aria'))) continue; if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'svg') e.innerHTML = v; else e.setAttribute(k, v === true && !k.startsWith('aria') ? '' : String(v)); }
+  for (const k of kids) if (k || k === '') e.append(k as any); return e;
+}
+const PAUSE = '<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><rect x="3" y="2" width="4" height="14" rx="1"/><rect x="11" y="2" width="4" height="14" rx="1"/></svg>', ARROW = '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h12M10 4l5 5-5 5"/></svg>';
+export const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+const nf = (n: number) => Math.round(n).toLocaleString('en-US');
+const ord = (n: number) => ['', 'st', 'nd', 'rd', 'th'][n] ?? 'th';
+
+export interface Hooks { play(m: GameMode, timed: boolean): void; rider(c: CharId): void; season(s: Season): void; quality(t: Tier): void; mute(): boolean; resume(): void; restart(): void; menu(): void; pause(): void; click(): void }
+export interface Settings { rider: CharId; tier: Tier; muted: boolean; difficulty: number; season: Season }
+
+export class UI {
+  private cur?: HTMLElement; private overlay?: HTMLElement; private hudEl?: HTMLElement; private h: Record<string, HTMLElement> = {}; private touchEl?: HTMLElement; private bar?: HTMLElement; private note?: HTMLElement; private loadEl?: HTMLElement; private hints = 0; private hintAt = 0; private mapDots: SVGCircleElement[] = []; private mapAt?: (s: number) => [number, number];
+  constructor(private hooks: Hooks, public set: Settings, private input: Input) { document.body.classList.toggle('istouch', isTouch()); addEventListener('touchstart', () => document.body.classList.add('istouch'), { once: true, passive: true }); }
+
+  loading(on: boolean, k = 0, text = '') {
+    if (!on) { const l = this.loadEl; this.loadEl = undefined; if (l) { l.style.transition = 'opacity .5s'; l.style.opacity = '0'; l.style.pointerEvents = 'none'; setTimeout(() => l.remove(), 520); } return; }
+    if (!this.loadEl) { this.bar = el('i'); this.note = el('p', { role: 'status' }); this.loadEl = el('div', { class: 'screen load' }, el('h1', {}, 'Emberline'), el('div', { class: 'deck' }, this.bar), this.note); root.append(this.loadEl); }
+    this.bar!.style.width = `${Math.max(6, k * 100)}%`; this.note!.textContent = text;
+  }
+  fail(msg: string) { this.loading(false); this.show(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, "Couldn't start"), el('p', { style: 'margin-bottom:18px' }, msg), el('button', { class: 'btn hot', onclick: () => location.reload() }, 'Reload')))); }
+  private show(e?: HTMLElement) { this.cur?.remove(); this.cur = e; if (e) root.append(e); }
+  private over(e?: HTMLElement) { this.overlay?.remove(); this.overlay = e; if (e) { root.append(e); (e.querySelector('[data-first]') as HTMLElement)?.focus({ preventScroll: true }); } }
+  closeOver() { this.over(); }
+
+  menu() {
+    this.over(); this.hud(null);
+    const mode = (m: GameMode, img: string, name: string, line: string) => el('button', { class: 'mode', style: `background-image:url(/assets/ui/card-${img}.webp)`, onclick: () => { this.hooks.click(); m === 'race' ? this.hooks.play('race', true) : this.parkPick(); } }, el('span', { class: 'go', svg: ARROW }), el('span', { class: 'in' }, el('b', {}, name), el('small', {}, line)));
+    const riders = el('div', { class: 'riders', role: 'group', 'aria-label': 'Rider' }, el('span', {}, 'Ride as'), ...CHARS.map((c) => el('button', { class: 'chip', 'aria-pressed': this.set.rider === c.id, title: c.line, style: `--c:${c.tint}`, onclick: (e: Event) => { this.hooks.click(); this.set.rider = c.id; this.hooks.rider(c.id); riders.querySelectorAll('.chip').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } }, el('i'), c.name)));
+    const season = this.seg<Season>('Weather', SEASONS.map((x) => [x.id, x.name] as [Season, string]), this.set.season, (v) => { if (v === this.set.season) return; this.hooks.click(); this.set.season = v; this.hooks.season(v); });
+    this.show(el('div', { class: 'screen menu' },
+      el('header', {}, el('button', { class: 'txt', onclick: () => this.how() }, 'Controls'), el('button', { class: 'txt', onclick: () => this.board('race') }, 'Leaderboard'), el('button', { class: 'txt', onclick: () => this.settings() }, 'Settings')),
+      el('div', { class: 'main' }, el('h1', {}, 'Ember', el('span', {}, 'line')), el('p', { class: 'lede' }, 'Bomb the hill to the bridge, or work the stadium for a high score.'),
+        el('div', { class: 'modes' }, mode('race', 'race', 'Street race', 'Traffic, coins and three rivals'), mode('park', 'park', 'Skate stadium', 'Ramps, rails and a bowl')), riders, el('div', { class: 'riders' }, el('span', {}, 'Weather'), season)),
+      el('footer', {}, 'Textures: Poly Haven (CC0). Riders built from VRoid sample models (CC0).')));
+  }
+  private parkPick() { this.over(el('div', { class: 'screen over', onclick: (e: Event) => e.target === e.currentTarget && this.over() }, el('div', { class: 'panel' }, el('h2', {}, 'Skate stadium'), el('div', { class: 'stack' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => { this.over(); this.hooks.play('park', true); } }, 'Two-minute score run'), el('button', { class: 'btn', onclick: () => { this.over(); this.hooks.play('park', false); } }, 'Free skate, no timer'), el('button', { class: 'btn', onclick: () => this.over() }, 'Back'))))); }
+  how(then?: () => void) {
+    const t = document.body.classList.contains('istouch'), k = (keys: string[], d: string) => [el('div', {}, ...keys.map((x) => el('kbd', {}, x))), el('div', {}, d)];
+    const rows = t ? [...k(['Left pad'], 'Steer. In the air, spin'), ...k(['Jump'], 'Race: tap. Stadium: hold, then release to pop'), ...k(['Flip'], 'Kickflip while airborne'), ...k(['Slide / Grab'], 'Slide through bends; grab in the air'), ...k(['Brake'], 'Slow down. Pushing is automatic')]
+      : [...k(['A', 'D'], 'Steer. In the air, spin'), ...k(['W'], 'Push, then tuck. On ramps, pump'), ...k(['S'], 'Brake'), ...k(['Space'], 'Race: tap to jump. Stadium: hold, then release to pop'), ...k(['Shift'], 'Slide through bends (race)'), ...k(['J', 'K'], 'Kickflip, pop shuvit'), ...k(['L'], 'Grab'), ...k(['Esc', 'R'], 'Pause, restart')];
+    this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Controls'), el('div', { class: 'keys' }, ...rows), el('p', { style: 'margin-bottom:18px;color:var(--dim)' }, 'Rails and ledges lock on when you land on them along their length. Finish a flip before you touch down.'), el('button', { class: 'btn hot', 'data-first': true, onclick: () => { this.hooks.click(); this.over(); then?.(); } }, then ? 'Drop in' : 'Got it'))));
+  }
+  private seg<V extends string | number>(label: string, opts: [V, string][], val: V, on: (v: V) => void) { const g = el('div', { class: 'seg', role: 'group', 'aria-label': label }, ...opts.map(([v, t]) => el('button', { 'aria-pressed': v === val, onclick: (e: Event) => { g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); on(v); } }, t))); return g; }
+  settings(back?: () => void) {
+    const start = this.set.tier; let tier = start; const done = () => { this.hooks.click(); this.over(); if (tier !== start) this.hooks.quality(tier); else back?.(); };
+    this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Settings'), el('div', { class: 'set' },
+      el('span', {}, 'Graphics'), this.seg<Tier>('Graphics', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], tier, (v) => (tier = v)),
+      el('span', {}, 'Rivals'), this.seg('Rivals', [[0, 'Relaxed'], [1, 'Quick'], [2, 'Fierce']], this.set.difficulty, (v) => { this.set.difficulty = v; localStorage.setItem('ember.diff', String(v)); }),
+      el('span', {}, 'Sound'), this.seg('Sound', [[0, 'On'], [1, 'Off']], this.set.muted ? 1 : 0, (v) => { if (!!v !== this.set.muted) this.set.muted = this.hooks.mute(); })), el('p', { style: 'color:var(--dim);margin-bottom:18px' }, back ? 'Changing graphics restarts the level.' : 'Changing graphics reloads the scene.'), el('button', { class: 'btn hot', 'data-first': true, onclick: done }, 'Done'))));
+  }
+  pause() { this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Paused'), el('div', { class: 'stack' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => this.hooks.resume() }, 'Keep skating'), el('button', { class: 'btn', onclick: () => this.hooks.restart() }, 'Restart'), el('button', { class: 'btn', onclick: () => this.settings(() => this.pause()) }, 'Settings'), el('button', { class: 'btn', onclick: () => this.hooks.menu() }, 'Quit to menu'))))); }
+  private list(mode: GameMode, me?: { name: string; score: number }) {
+    const ol = el('ol', { class: 'lb', 'aria-live': 'polite' }, el('li', { class: 'note' }, 'Loading scores')); 
+    topScores(mode).then((rows: Row[]) => { ol.replaceChildren(...(rows.length ? rows.map((r, i) => el('li', { class: me && r.name === me.name && r.score === me.score ? 'me' : '' }, el('b', {}, String(i + 1)), el('span', {}, r.name), el('span', {}, nf(r.score)))) : [el('li', { class: 'note' }, 'No scores yet. Post the first one.')])); }).catch(() => ol.replaceChildren(el('li', { class: 'note' }, "Can't reach the leaderboard right now."))); return ol;
+  }
+  board(mode: GameMode) { const box = el('div', {}, this.list(mode)); this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Leaderboard'), el('div', { style: 'margin-bottom:12px' }, this.seg<GameMode>('Mode', [['race', 'Street race'], ['park', 'Skate stadium']], mode, (m) => box.replaceChildren(this.list(m)))), box, el('button', { class: 'btn hot', style: 'margin-top:18px', 'data-first': true, onclick: () => this.over() }, 'Close')))); }
+  results(mode: GameMode, title: string, rows: [string, string][], score: number, extra: { time_ms?: number; coins?: number }) {
+    const pb = saveBest(mode, score), box = el('div', {}, this.list(mode)), msg = el('p', { role: 'status', style: 'min-height:1.4em;margin-top:8px;color:var(--dim)' }), name = el('input', { class: 'name', maxlength: 16, placeholder: 'Your name', 'aria-label': 'Your name', autocomplete: 'nickname', value: localStorage.getItem('ember.name') ?? '' }), send = el('button', { class: 'btn', type: 'submit' }, 'Post score');
+    const form = el('form', { class: 'row', style: 'margin-top:20px;flex-wrap:nowrap', onsubmit: async (e: Event) => { e.preventDefault(); const n = name.value.trim(); if (!n) { msg.textContent = 'Enter a name first.'; name.focus(); return; } localStorage.setItem('ember.name', n); send.disabled = true; msg.textContent = 'Posting'; try { const r = await submitScore({ mode, name: n, score, rider: this.set.rider, ...extra }); msg.textContent = `Posted. You're number ${r.rank}.`; box.replaceChildren(this.list(mode, { name: n, score })); } catch (x) { msg.textContent = `Not posted: ${(x as Error).message}`; send.disabled = false; } } }, name, send);
+    this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel wide' }, el('h2', {}, title), el('div', { class: 'two' }, el('div', {}, el('dl', {}, ...rows.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)]), el('dt', { class: 'tot' }, 'Score'), el('dd', { class: 'tot' }, nf(score))), el('p', { style: 'margin-top:8px;color:var(--dim)' }, pb ? 'New personal best.' : `Personal best: ${nf(best(mode))}`), score > 0 && form, msg), el('div', {}, el('div', { class: 'mid', style: 'margin-bottom:8px' }, 'Top ten'), box)), el('div', { class: 'row', style: 'margin-top:16px' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => this.hooks.restart() }, mode === 'race' ? 'Race again' : 'Another run'), el('button', { class: 'btn', onclick: () => this.hooks.menu() }, 'Menu')))));
+  }
+
+  // --- in-game
+  hud(mode: GameMode | null, timed = true) {
+    this.hudEl?.remove(); this.touchEl?.remove(); this.hudEl = this.touchEl = undefined; Object.assign(this.input.touch, { active: false, steer: 0, push: false, brake: false, jump: false, slide: false, flip: false, shuv: false, grab: false }); if (!mode) return; this.show();
+    const h = (this.h = { place: el('span'), of: el('sup'), time: el('div', { class: 'mid' }), gap: el('div', { class: 'sub' }), speed: el('span'), coins: el('span'), style: el('div', { class: 'sub' }), score: el('div', { class: 'big' }), combo: el('div', { class: 'combo' }), toasts: el('div', { class: 'toasts', 'aria-live': 'polite' }) }), pause = el('button', { class: 'icon', 'aria-label': 'Pause', svg: PAUSE, onclick: () => this.hooks.pause() });
+    const sp = el('div', { class: 'bl' }, el('div', { class: 'big' }, h.speed, el('span', { class: 'unit' }, 'km/h')));
+    this.hudEl = mode === 'race' ? el('div', { class: 'hud race' }, el('div', { class: 'tl' }, el('div', { class: 'big' }, h.place, h.of), h.gap), el('div', { class: 'tc' }, h.time), el('div', { class: 'tr' }, pause, this.map()), sp, el('div', { class: 'br' }, el('div', { class: 'mid' }, el('i', { class: 'coin' }), h.coins), h.style), h.toasts)
+      : el('div', { class: 'hud park' }, el('div', { class: 'tl' }, h.score, h.style), timed && el('div', { class: 'tc' }, h.time), el('div', { class: 'tr' }, pause), sp, h.combo, h.toasts); root.prepend(this.hudEl); this.touchPad(mode);
+  }
+  private map() {
+    const N = 120, p = Array.from({ length: N + 1 }, (_, i) => K.centre((i / N) * K.FINISH)), xs = p.map((q) => q.x), zs = p.map((q) => q.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), k = Math.min(58 / (x1 - x0), 180 / (z1 - z0)), at = (s: number): [number, number] => { const q = K.centre(Math.min(s, K.FINISH)); return [37 + (q.x - (x0 + x1) / 2) * k, 5 + (q.z - z0) * k]; }; this.mapAt = at;
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 74 190'); svg.setAttribute('class', 'map'); svg.setAttribute('aria-hidden', 'true'); const path = (a: number, b: number, c = '') => { const e = document.createElementNS(NS, 'path'); let d = ''; for (let s = a; s <= b; s += 15) { const [x, y] = at(s); d += `${d ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; } e.setAttribute('d', d); if (c) e.setAttribute('class', c); svg.append(e); }; path(30, K.BRIDGE0); path(K.BRIDGE0, K.FINISH, 'br2');
+    this.mapDots = [3, 2, 1, 0].map((i) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', i ? '4' : '6.5'); c.setAttribute('fill', i ? '#1a1410' : '#ef4f26'); c.setAttribute('stroke', '#f8ecd8'); c.setAttribute('stroke-width', '2'); svg.append(c); return c; }).reverse(); return svg;
+  }
+  private tx(k: string, v: string) { const e = this.h[k]; if (e && e.textContent !== v) e.textContent = v; }
+  race(d: { place: number; n: number; time: number; v: number; coins: number; style: number; gap: string; bend: boolean; s: number[] }) { this.tx('place', String(d.place)); this.tx('of', ord(d.place)); this.tx('time', clock(d.time)); this.tx('speed', String(Math.round(d.v * 3.6))); this.tx('coins', String(d.coins)); this.tx('style', `${nf(d.style)} style`); this.tx('gap', d.gap); if (d.bend && this.hints < 2 && performance.now() - this.hintAt > 9000) { this.hints++; this.hintAt = performance.now(); this.toast(document.body.classList.contains('istouch') ? 'Hold Slide' : 'Hold Shift', 'to slide through the bend'); } d.s.forEach((s, i) => { const [x, y] = this.mapAt!(s), c = this.mapDots[i]; c?.setAttribute('cx', x.toFixed(1)); c?.setAttribute('cy', y.toFixed(1)); }); }
+  park(d: { score: number; time: number; v: number; combo: string[]; pts: number }) { this.tx('score', nf(d.score)); this.tx('style', `Best ${nf(best('park'))}`); this.tx('time', clock(d.time)); this.h.time.classList.toggle('low', d.time < 10); this.tx('speed', String(Math.round(d.v * 3.6))); const t = d.pts ? `${nf(d.pts)} × ${Math.min(d.combo.length, 12)}` : ''; if (this.h.combo.dataset.t !== t) { this.h.combo.dataset.t = t; this.h.combo.replaceChildren(...(t ? [el('b', {}, t), el('span', {}, d.combo.slice(-4).join(' + '))] : [])); } }
+  toast(t: string, sub = '', bad = false) { const b = this.h.toasts; if (!b?.isConnected) return; while (b.children.length > 1) b.firstChild!.remove(); const e = el('div', { class: 'toast' + (bad ? ' bad' : '') }, el('b', {}, t), sub && el('i', {}, sub)); b.append(e); setTimeout(() => e.remove(), 1500); }
+  count(t: string) { const e = el('div', { class: 'count' }, t); this.hudEl?.append(e); setTimeout(() => e.remove(), 820); }
+  private touchPad(mode: GameMode) {
+    const t = this.input.touch, knob = el('u'), pad = el('i', {}, knob), stick = el('div', { class: 'stick', 'aria-hidden': 'true' }, pad); let id = -1, x0 = 0;
+    const move = (e: PointerEvent) => { if (e.pointerId !== id) return; const d = Math.max(-1, Math.min(1, (e.clientX - x0) / 52)); t.steer = Math.abs(d) < 0.1 ? 0 : Math.sign(d) * Math.pow(Math.abs(d), 1.25); knob.style.transform = `translateX(${d * 52}px)`; }, end = (e: PointerEvent) => { if (e.pointerId !== id) return; id = -1; t.steer = 0; knob.style.transform = ''; };
+    stick.addEventListener('pointerdown', (e) => { if (id >= 0) return; id = e.pointerId; x0 = e.clientX; stick.setPointerCapture(id); e.preventDefault(); }); stick.addEventListener('pointermove', move); stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+    const btn = (c: string, label: string, keys: ('jump' | 'slide' | 'grab' | 'flip' | 'brake' | 'shuv')[]) => { const b = el('button', { class: `tb ${c}`, tabindex: -1 }, label), on = (v: boolean) => { for (const k of keys) t[k] = v; if (keys.includes('brake')) t.push = !v; b.classList.toggle('on', v); }; b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); on(true); navigator.vibrate?.(8); e.preventDefault(); }); for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, () => on(false)); b.addEventListener('contextmenu', (e) => e.preventDefault()); return b; };
+    this.touchEl = el('div', { class: 'touch' }, stick, btn('j', 'Jump', ['jump']), btn('a', mode === 'race' ? 'Slide' : 'Grab', ['slide', 'grab']), btn('f', 'Flip', ['flip']), btn('k', 'Brake', ['brake'])); const sync = () => { const on = document.body.classList.contains('istouch'); this.touchEl!.hidden = !on; if (on) { t.active = true; t.push = true; } }; sync(); addEventListener('touchstart', () => this.touchEl && sync(), { once: true, passive: true }); root.prepend(this.touchEl);
+  }
+}

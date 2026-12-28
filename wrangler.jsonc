@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "emberline-skate",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "53650b6045928fa976a49a3e1e173111",
+  "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "ratelimits": [{ "name": "POSTS", "namespace_id": "4207", "simple": { "limit": 6, "period": 60 } }],
+  "observability": { "enabled": true }
+}

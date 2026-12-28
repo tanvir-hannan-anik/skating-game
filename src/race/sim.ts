@@ -1,10 +1,10 @@
-import { clamp, damp, rng } from '../core/noise';
+import { clamp, damp, rng, smooth } from '../core/noise';
 import { BRIDGE0, BRIDGE1, CURB, FINISH, LANES, ROAD_HALF, START, WALK, curvature, hasWalk, slope, zoneAt } from './track';
 
 export interface SkInput { steer: number; push: boolean; brake: boolean; jump: boolean; slide: boolean; trick: boolean }
 export type SkState = 'ride' | 'air' | 'bail';
 export interface Skater {
-  id: number; name: string; ai: boolean; s: number; x: number; h: number; v: number; vx: number; vh: number;
+  id: number; name: string; ai: boolean; /** driven by another player over the network */ net: boolean; s: number; x: number; h: number; v: number; vx: number; vh: number;
   state: SkState; bailT: number; safe: number; airT: number; pushT: number; slide: number; crouch: number; steer: number;
   trick: number; trickDone: boolean; coins: number; style: number; finish: number; lane: number; skill: number; think: number; bailDir: number; bumpT: number;
 }
@@ -21,13 +21,17 @@ export type Ev =
 const G = 9.81, VMAX = 30;
 export const CAR_DIMS: Record<CarKind, [number, number, number]> = { sedan: [2.3, 0.92, 1.45], hatch: [2.0, 0.89, 1.5], suv: [2.35, 0.98, 1.78], van: [2.6, 1.0, 2.15], pickup: [2.7, 0.99, 1.85], taxi: [2.3, 0.92, 1.6], bus: [5.2, 1.26, 3.05] };
 
+export interface Tune { traffic: number; rivalPace: number; topSpeed: number; coinValue: number }
+export interface SimOpts { tune?: Tune; /** online race: every other rider is remote, traffic follows the shared clock, and grid[i] is rider i's start slot */ grid?: number[] }
 export class RaceSim {
   sk: Skater[] = []; obs: Obstacle[] = []; coins: Coin[] = []; cars: Car[] = []; ev: Ev[] = [];
   time = 0; private lead: number[] = []; started = false; placed = 0; private coinIdx = 0; private r: () => number;
-  constructor(names: string[], public difficulty = 1, seed = 7) {
+  readonly tune: Tune; readonly online: boolean;
+  constructor(names: string[], public difficulty = 1, seed = 7, private opts: SimOpts = {}) {
+    this.tune = opts.tune ?? { traffic: 12, rivalPace: 1, topSpeed: 1, coinValue: 50 }; this.online = !!opts.grid; const G4 = [2, 5.4, -1.6, -5], slot = (i: number) => opts.grid?.[i] ?? i;
     this.r = rng(seed);
     names.forEach((name, i) => this.sk.push({
-      id: i, name, ai: i > 0, s: START - (i === 0 ? 3 : 0) - (i > 0 ? (i - 1) * 1.5 : 0), x: [2, 5.4, -1.6, -5][i] ?? 0, h: 0, v: 0, vx: 0, vh: 0,
+      id: i, name, ai: i > 0, net: this.online && i > 0, s: this.online ? START - 3 : START - (i === 0 ? 3 : 0) - (i > 0 ? (i - 1) * 1.5 : 0), x: G4[slot(i)] ?? 0, h: 0, v: 0, vx: 0, vh: 0,
       state: 'ride', bailT: 0, safe: 0, airT: 0, pushT: -1, slide: 0, crouch: 0, steer: 0, trick: -1, trickDone: false, coins: 0, style: 0, finish: 0,
       lane: [2, 5.4, -1.6, -5][i] ?? 0, skill: 0.9 + 0.06 * i, think: this.r(), bailDir: 1, bumpT: 0,
     }));
@@ -72,7 +76,7 @@ export class RaceSim {
     this.coins.sort((a, b) => a.s - b.s);
     // Traffic. Same-direction cars on the right, oncoming on the left.
     const kinds: CarKind[] = ['sedan', 'hatch', 'suv', 'taxi', 'van', 'sedan', 'pickup', 'bus', 'suv', 'hatch', 'taxi', 'sedan'];
-    kinds.forEach((kind, i) => {
+    kinds.slice(0, this.tune.traffic).forEach((kind, i) => {
       const dir: 1 | -1 = i % 2 ? 1 : -1, [hl, hw, h] = CAR_DIMS[kind];
       const lane = dir > 0 ? LANES[2 + ((i >> 1) % 2)] : LANES[(i >> 1) % 2];
       const v = dir > 0 ? 9.6 : 10.6;
@@ -89,8 +93,9 @@ export class RaceSim {
   step(dt: number, input: SkInput) {
     this.ev.length = 0;
     if (this.started) this.time += dt;
-    this.traffic(dt);
+    if (this.online) this.sharedTraffic(); else this.traffic(dt);
     for (const k of this.sk) {
+      if (k.net) continue;
       const inp = k.ai || k.finish ? this.think(k, dt) : input;
       if (this.started) this.move(k, inp, dt);
     }
@@ -113,9 +118,9 @@ export class RaceSim {
       const want = i.push && !i.slide;
       // Kick-push below cruising speed, tuck above it.
       if (want && k.v < 10.5 && k.pushT < 0) { k.pushT = 0; this.ev.push({ t: 'push', id: k.id }); }
-      const tuck = want && k.pushT < 0;
+      const tuck = want && k.pushT < 0, ts = this.tune.topSpeed;
       if (k.pushT >= 0) { const p = k.pushT; k.pushT += dt / 0.72; if (p > 0.22 && p < 0.66) k.v += (13.5 - Math.min(k.v, 13)) * 0.95 * dt + 1.6 * dt; if (k.pushT >= 1) k.pushT = -1; }
-      const drag = tuck ? 0.0053 : 0.0092, off = Math.abs(k.x) > ROAD_HALF && !hasWalk(k.s);
+      const drag = (tuck ? 0.0053 : 0.0092) / (ts * ts), off = Math.abs(k.x) > ROAD_HALF && !hasWalk(k.s);
       k.v += (-G * sl * 1.55 + (tuck ? 2.7 : 0.35) - drag * k.v * k.v - (off ? k.v * 0.55 : 0)) * dt;
       if (i.brake) k.v -= 8.5 * dt;
       const sliding = i.slide && k.v > 6 && Math.abs(k.steer) > 0.15;
@@ -163,7 +168,7 @@ export class RaceSim {
   private lo(s: number) { let a = 0, b = this.obs.length; while (a < b) { const m = (a + b) >> 1; if (this.obs[m].s < s) a = m + 1; else b = m; } return a; }
   private contact() {
     for (const k of this.sk) {
-      if (k.state === 'bail') continue;
+      if (k.net || k.state === 'bail') continue;
       for (let j = this.lo(k.s - 1.6); j < this.obs.length && this.obs[j].s < k.s + 1.6; j++) {
         const o = this.obs[j], ds = k.s - o.s, dx = k.x - o.x;
         if (Math.abs(dx) > o.hw + 0.22) continue;
@@ -184,7 +189,7 @@ export class RaceSim {
         else if (!k.ai && ds > 14) c.near = false;
       }
       for (const o of this.sk) if (o.id > k.id && o.state !== 'bail' && Math.abs(o.s - k.s) < 0.95 && Math.abs(o.h - k.h) < 1) {
-        const d = o.x - k.x; if (Math.abs(d) < 0.7) { const p = (0.7 - Math.abs(d)) * 0.5 * Math.sign(d || 1); o.x += p; k.x -= p; o.vx += p * 3; k.vx -= p * 3; }
+        const d = o.x - k.x; if (Math.abs(d) < 0.7) { const p = (0.7 - Math.abs(d)) * 0.5 * Math.sign(d || 1); if (!o.net) { o.x += p; o.vx += p * 3; } k.x -= p; k.vx -= p * 3; }
       }
       if (!k.ai) {
         while (this.coinIdx < this.coins.length && this.coins[this.coinIdx].s < k.s - 2) this.coinIdx++;
@@ -193,6 +198,19 @@ export class RaceSim {
     }
   }
 
+  /**
+   * Online traffic is a pure function of the race clock: an endless convoy per direction, so every player meets the same car
+   * in the same lane at the same moment without sending any of it.
+   */
+  private sharedTraffic() {
+    const p = this.player, t = this.time;
+    for (const dir of [1, -1] as const) {
+      const pool = this.cars.filter((c) => c.dir === dir), n = pool.length; if (!n) continue; const D = 600 / n, v = dir > 0 ? 9.6 : 10.6, first = Math.ceil((p.s - 80 - dir * v * t) / D);
+      for (let j = 0; j < n; j++) { const i = first + j, c = pool[((i % n) + n) % n], s = i * D + dir * v * t, lanes = dir > 0 ? [LANES[2], LANES[3]] : [LANES[1], LANES[0]], home = lanes[((i % 2) + 2) % 2], other = lanes[1 - (((i % 2) + 2) % 2)]; let w = 0;
+        for (let q = this.lo(s - 60); q < this.obs.length && this.obs[q].s < s + 60; q++) { const o = this.obs[q]; if ((o.kind !== 'barrier' && o.kind !== 'kicker') || Math.abs(o.x - home) >= o.hw + c.hw) continue; const a = (o.s - s) * dir; w = Math.max(w, a >= 0 ? 1 - smooth(16 + c.hl, 46, a) : 1 - smooth(6 + c.hl, 34, -a)); }
+        const x = home + (other - home) * w; c.near = Math.abs(c.s - s) < 60 && c.near; const dx = x - c.x; c.blink = Math.abs(c.s - s) < 5 && Math.abs(dx) > 0.004 ? Math.sign(dx) : 0; c.s = s; c.x = x; c.lane = home; c.v = v; c.brake = false; }
+    }
+  }
   private traffic(dt: number) {
     const p = this.player;
     for (const c of this.cars) {
@@ -259,7 +277,7 @@ export class RaceSim {
     for (const c of this.cars) { const rel = c.s - k.s - c.hl; if (rel > 0 && rel < 7 && Math.abs(c.x - k.x) < c.hw + 0.35 && c.dir > 0 && k.v > c.v) out.brake = true; }
     if (k.state === 'air' && k.vh > 2.4 && k.id === 1 + (Math.floor(k.s / 90) % 3)) out.trick = true;
     // Gentle rubber band keeps the pack racing together.
-    const gap = k.s - this.player.s, cap = (17.6 + this.difficulty * 1.8) * k.skill * (gap > 0 ? clamp(1 - gap / 170, 0.7, 1) : clamp(1 - gap / 240, 1, 1.22));
+    const gap = k.s - this.player.s, cap = (17.6 + this.difficulty * 1.8) * this.tune.rivalPace * this.tune.topSpeed * k.skill * (gap > 0 ? clamp(1 - gap / 170, 0.7, 1) : clamp(1 - gap / 240, 1, 1.22));
     if (k.v > cap) { out.push = false; if (k.v > cap + 1.2) out.brake = true; }
     out.slide = Math.abs(curvature(k.s)) > 0.0068 && k.v > 17;
     return out;
@@ -267,7 +285,7 @@ export class RaceSim {
   result() {
     const p = this.player, place = this.place(0), t = p.finish || this.time;
     const bonus = [0, 2000, 1200, 700, 300][place] ?? 0, timeB = Math.max(0, Math.round((170 - t) * 25));
-    return { place, time: t, coins: p.coins, style: Math.round(p.style), bonus, timeBonus: timeB, score: Math.round(p.coins * 50 + p.style + bonus + timeB) };
+    return { place, time: t, coins: p.coins, style: Math.round(p.style), bonus, timeBonus: timeB, score: Math.round(p.coins * this.tune.coinValue + p.style + bonus + timeB) };
   }
 }
 const LENGTH_SCENERY = 2130;

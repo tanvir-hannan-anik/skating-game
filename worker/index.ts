@@ -1,32 +1,35 @@
 import { neon } from '@neondatabase/serverless';
+import { CODE, makeCode } from '../shared/protocol';
+import { cleanSettings, type Settings } from '../shared/settings';
+import { admin } from './admin';
+import { json, type Env } from './env';
 import { parseScore } from './validate';
-interface Env { DATABASE_URL: string; ASSETS: { fetch(r: Request): Promise<Response> }; POSTS: { limit(o: { key: string }): Promise<{ success: boolean }> } }
-const json = (b: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
+export { RaceRoom } from './room';
 
+let memo: { at: number; body: { settings: Settings; outfits: unknown[] } } | null = null;
+/** Public settings and outfits, remembered briefly per isolate so page loads rarely touch the database. */
+async function config(env: Env) { if (memo && Date.now() - memo.at < 20_000) return memo.body; try { const sql = neon(env.DATABASE_URL), [[s], outfits] = await Promise.all([sql`SELECT value FROM site_settings`, sql`SELECT id, rider, model, name, adj, enabled, sort FROM outfits ORDER BY sort, id`]); memo = { at: Date.now(), body: { settings: cleanSettings(s?.value), outfits } }; } catch (e) { console.error('config', e instanceof Error ? e.message : e); if (!memo) return { settings: cleanSettings({}), outfits: [] }; } return memo.body; }
+
+async function scores(req: Request, env: Env, u: URL, ip: string) {
+  const sql = neon(env.DATABASE_URL);
+  if (req.method === 'GET') { const mode = u.searchParams.get('mode'); if (mode !== 'race' && mode !== 'park') return json({ error: 'Unknown mode.' }, 400); // one row per name: their best
+    return json({ scores: await sql`SELECT name, score, rider, time_ms FROM (SELECT DISTINCT ON (lower(name)) name, score, rider, time_ms, created_at FROM scores WHERE mode = ${mode} ORDER BY lower(name), score DESC, created_at) t ORDER BY score DESC, created_at LIMIT 10` }); }
+  if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, { allow: 'GET, POST' });
+  if (!(await env.POSTS.limit({ key: ip })).success) return json({ error: 'Too many posts. Wait a minute.' }, 429); if (!(await config(env)).settings.leaderboard) return json({ error: 'The leaderboard is closed right now.' }, 403);
+  const text = await req.text(); if (text.length > 1000) return json({ error: 'Too large.' }, 413); let body: unknown; try { body = JSON.parse(text); } catch { return json({ error: 'Send a JSON body.' }, 400); } const s = parseScore(body); if (typeof s === 'string') return json({ error: s }, 400);
+  await sql`INSERT INTO scores (mode, name, rider, score, time_ms, coins) VALUES (${s.mode}, ${s.name}, ${s.rider}, ${s.score}, ${s.time_ms}, ${s.coins})`; const [r] = await sql`SELECT 1 + count(DISTINCT lower(name))::int AS rank FROM scores WHERE mode = ${s.mode} AND score > ${s.score} AND lower(name) <> lower(${s.name})`; return json({ rank: r.rank }, 201);
+}
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const u = new URL(req.url);
-    if (!u.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
-    if (u.pathname !== '/api/scores') return json({ error: 'Not found.' }, 404);
+    const u = new URL(req.url), p = u.pathname, ip = req.headers.get('cf-connecting-ip') ?? 'local'; if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
     try {
-      const sql = neon(env.DATABASE_URL);
-      if (req.method === 'GET') {
-        const mode = u.searchParams.get('mode'); if (mode !== 'race' && mode !== 'park') return json({ error: 'Unknown mode.' }, 400);
-        // one row per name: their best
-        const scores = await sql`SELECT name, score, rider, time_ms FROM (SELECT DISTINCT ON (lower(name)) name, score, rider, time_ms, created_at FROM scores WHERE mode = ${mode} ORDER BY lower(name), score DESC, created_at) t ORDER BY score DESC, created_at LIMIT 10`;
-        return json({ scores });
-      }
-      if (req.method === 'POST') {
-        const o = req.headers.get('origin'); if (o && new URL(o).host !== u.host) return json({ error: 'Not allowed.' }, 403);
-        if (!(await env.POSTS.limit({ key: req.headers.get('cf-connecting-ip') ?? 'local' })).success) return json({ error: 'Too many posts. Wait a minute.' }, 429);
-        const text = await req.text(); if (text.length > 1000) return json({ error: 'Too large.' }, 413);
-        let body: unknown; try { body = JSON.parse(text); } catch { return json({ error: 'Send a JSON body.' }, 400); }
-        const s = parseScore(body); if (typeof s === 'string') return json({ error: s }, 400);
-        await sql`INSERT INTO scores (mode, name, rider, score, time_ms, coins) VALUES (${s.mode}, ${s.name}, ${s.rider}, ${s.score}, ${s.time_ms}, ${s.coins})`;
-        const [r] = await sql`SELECT 1 + count(DISTINCT lower(name))::int AS rank FROM scores WHERE mode = ${s.mode} AND score > ${s.score} AND lower(name) <> lower(${s.name})`;
-        return json({ rank: r.rank }, 201);
-      }
-      return json({ error: 'Method not allowed.' }, 405, { allow: 'GET, POST' });
-    } catch (e) { console.error('scores', e instanceof Error ? e.message : e); return json({ error: 'The leaderboard is unavailable right now.' }, 503); }
+      if (p.startsWith('/api/admin/')) { const r = await admin(req, env, p.slice(11)); if (req.method !== 'GET') memo = null; return r; }
+      const o = req.headers.get('origin'), foreign = !!o && o !== u.origin; if (foreign && (req.method !== 'GET' || req.headers.get('upgrade'))) return json({ error: 'Not allowed.' }, 403);
+      if (p === '/api/config' && req.method === 'GET') return json(await config(env));
+      if (p === '/api/scores') return await scores(req, env, u, ip);
+      if (p === '/api/rooms' && req.method === 'POST') { const { settings: s } = await config(env); if (!s.multiplayer || s.maintenance) return json({ error: 'Multiplayer is closed right now.' }, 403); if (!(await env.ROOM_LIMIT.limit({ key: ip })).success) return json({ error: 'Too many rooms. Wait a minute.' }, 429); const b: any = await req.json().catch(() => ({})), season = ['clear', 'autumn', 'rain'].includes(b?.season) ? b.season : s.defaultSeason; for (let i = 0; i < 5; i++) { const code = makeCode(); if (await env.ROOMS.get(env.ROOMS.idFromName(code)).open(code, season, s.race)) return json({ code }, 201); } return json({ error: "Couldn't make a room. Try again." }, 503); }
+      const r = p.match(/^\/api\/rooms\/([A-Z0-9]{5})(\/ws)?$/); if (r) { if (!CODE.test(r[1])) return json({ error: 'That room code is not valid.' }, 404); const room = env.ROOMS.get(env.ROOMS.idFromName(r[1])); if (r[2]) return req.headers.get('upgrade') === 'websocket' ? room.fetch(req) : json({ error: 'Expected a WebSocket.' }, 426); const info = await room.peek(); return info ? json(info) : json({ error: 'This room has closed.' }, 404); }
+      return json({ error: 'Not found.' }, 404);
+    } catch (e) { console.error(p, e instanceof Error ? e.message : e); return json({ error: 'Something went wrong on our side. Try again.' }, 503); }
   },
 };

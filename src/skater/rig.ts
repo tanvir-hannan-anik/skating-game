@@ -2,17 +2,10 @@ import * as T from 'three';
 import type { Assets } from '../core/assets';
 import { clamp, damp, lerp, smooth } from '../core/noise';
 import { Board, DECK_TOP } from './board';
-import { HairSim, animeMaterial, loadChr, outlineMaterial } from './chr';
+import { HairSim, animeMaterial, loadChr, outlineMaterial, tintUniforms, type Tint } from './chr';
 
-export type CharId = 'kai' | 'toma' | 'sora' | 'mika' | 'yuki' | 'rin';
-export const CHARS: { id: CharId; name: string; line: string; board: number; tint: string }[] = [
-  { id: 'kai', name: 'Kai', line: 'Yellow bomber, loose trucks', board: 0, tint: '#ffd15c' },
-  { id: 'mika', name: 'Mika', line: 'Coral hoodie, zero brakes', board: 1, tint: '#ff7d6e' },
-  { id: 'toma', name: 'Toma', line: 'Teal windbreaker, big ollies', board: 2, tint: '#63cfc8' },
-  { id: 'yuki', name: 'Yuki', line: 'Mint tee, silver hair, cold nerves', board: 3, tint: '#c4f3e1' },
-  { id: 'sora', name: 'Sora', line: 'Sky jacket, clean lines', board: 0, tint: '#8fd0fb' },
-  { id: 'rin', name: 'Rin', line: 'Lavender hoodie, headphones on', board: 1, tint: '#cdbcff' },
-];
+export { CHARS, type CharId } from './wardrobe';
+import { CHARS, type Outfit } from './wardrobe';
 export interface Pose {
   speed: number; steer: number; lean: number; crouch: number; pushT: number; air: boolean; airT: number; vy: number;
   flipT: number; shuvT: number; grab: boolean; grind: boolean; boardYaw: number; slide: number; bailT: number; fakie: boolean; landT: number; cheer?: number;
@@ -27,27 +20,34 @@ function basis(dir: T.Vector3, pole: T.Vector3, out: T.Quaternion) {
   bz.copy(dir).normalize(); bx.crossVectors(pole, bz); if (bx.lengthSq() < 1e-8) bx.crossVectors(Math.abs(bz.y) < 0.9 ? Yv : X, bz); bx.normalize(); by.crossVectors(bz, bx);
   return out.setFromRotationMatrix(mt.makeBasis(bx, by, bz));
 }
+let blobTex: T.CanvasTexture | undefined;
+function blobMesh() {
+  blobTex ??= (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d')!, g = x.createRadialGradient(32, 32, 3, 32, 32, 31); g.addColorStop(0, 'rgba(0,0,0,.95)'); g.addColorStop(0.45, 'rgba(0,0,0,.5)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new T.CanvasTexture(c); })();
+  const m = new T.Mesh(new T.PlaneGeometry(0.62, 1.25).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); m.renderOrder = 1; return m;
+}
 interface B { bone: T.Bone; par: string; P0: T.Vector3; L: T.Vector3; R: T.Quaternion; P: T.Vector3 }
 
 /** Anime rider driven entirely by procedural poses and two-bone IK. Local frame: +Z travel, +Y up, +X left. */
 export class SkaterRig {
-  root = new T.Group(); board: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
+  root = new T.Group(); board: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; /** live recolouring, used by the outfit editor */ adj!: Tint; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
   private s = { crouch: 0.1, lean: 0, steer: 0, grab: 0, fak: 0, air: 0, slide: 0, squash: 0, byaw: 0, arms: 0, speed: 0 }; private lastQ = new T.Quaternion();
   private hl = V(0.3, 1, 0.3); private hr = V(-0.1, 1, -0.4); private hvl = V(); private hvr = V(); private t = Math.random() * 10;
-  private constructor(style: number) { this.board = new Board(style); this.root.add(this.board.g); }
+  private constructor(style: number) { this.board = new Board(style); this.root.add(this.board.g, this.blob); }
 
-  static async load(a: Assets, id: CharId, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
-    const rig = new SkaterRig(CHARS.find((c) => c.id === id)!.board), c = await loadChr(a, id), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
+  static async load(a: Assets, fit: Outfit, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
+    const rig = new SkaterRig(CHARS.find((c) => c.id === fit.rider)!.board), adj = (rig.adj = tintUniforms(fit.adj)), c = await loadChr(a, fit.model), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
     c.bones.forEach((b, i) => { bones[i].position.copy(b.pos); if (b.parent >= 0) { bones[i].position.sub(c.bones[b.parent].pos); bones[b.parent].add(bones[i]); } });
-    const model = new T.Group(); model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones), map = a.tex(`char/${id}.webp`, true, false); map.flipY = false;
+    const model = new T.Group(); model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones), map = a.tex(`char/${fit.model}.webp`, true, false); map.flipY = false;
     const add = (g: T.BufferGeometry, m: T.Material, order = 0) => { const o = new T.SkinnedMesh(g, m); o.bind(sk, new T.Matrix4()); o.frustumCulled = false; o.castShadow = order === 0; o.receiveShadow = order === 0; o.renderOrder = order; model.add(o); return o; };
-    const body = animeMaterial(map, rig.gust, wet); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, true), 2)); if (a.q.tier !== 'low') rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust), 1));
+    const body = animeMaterial(map, rig.gust, wet, adj); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, adj, true), 2)); if (a.q.tier !== 'lite') rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust), 1));
     c.bones.forEach((b, i) => { if (!b.name.startsWith('hair')) rig.b[b.name] = { bone: bones[i], par: b.parent >= 0 ? c.bones[b.parent].name : '', P0: b.pos.clone(), L: bones[i].position.clone(), R: new T.Quaternion(), P: b.pos.clone() }; });
     rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.update(0.016, restPose()); return rig;
   }
   /** Rivals further away use the light mesh, without outline or face layers. */
   detail(near: boolean, line = near) { for (const m of this.meshes) m.visible = m.renderOrder === 1 ? line : near; const l = this.low; if (l) { near ? l.layers.disable(0) : l.layers.enable(0); l.castShadow = !near; } }
   /** Mirrors only ever see the light mesh and the board. */
+  /** soft contact shade that anchors the board to the ground; fades as it lifts off */ ground(h: number) { const m = this.blob.material as T.MeshBasicMaterial; m.opacity = 0.62 * Math.max(0, 1 - h * 2.2); this.blob.visible = m.opacity > 0.02; this.blob.position.y = 0.012 - h; }
+  private blob = blobMesh();
   layer(n: number) { this.board.g.traverse((o) => o.layers.enable(n)); this.low?.layers.enable(n); }
   private capture() {
     const pole = (a: string, b: string, c: string, pv: T.Vector3) => { const A = this.b[a].P0, M = this.b[b].P0, E = this.b[c].P0; this.bind[a] = basis(M.clone().sub(A), pv, new T.Quaternion()).invert(); this.bind[b] = basis(E.clone().sub(M), pv, new T.Quaternion()).invert(); };

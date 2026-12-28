@@ -88,7 +88,8 @@ export class Grove {
   }
   update(cam: T.Vector3, dist: number, shadow: number, cardAt = 1e9) {
     const d = cam.distanceTo(this.centre) - this.radius, n = this.near.length > 0 && d < dist;
-    const k = !!this.card && d > cardAt; if (this.card) k ? this.card.layers.enable(0) : this.card.layers.set(1); for (const o of this.near) o.visible = n && !k; for (const o of this.far) o.visible = !n && !k;
+    const k = !!this.card && d > cardAt; const close = !this.card || d < Math.min(cardAt, 120); // what the water reflects should match what stands beside it
+    const set = (o: T.Object3D, main: boolean, mirror: boolean) => { o.layers.mask = (main ? 1 : 0) | (mirror ? 2 : 0); }; if (this.card) set(this.card, k, !close); for (const o of this.near) set(o, n && !k, false); for (const o of this.far) set(o, !n && !k, close);
     const cast = d < shadow; for (const o of this.g.children) o.castShadow = cast && o !== this.card;
   }
 }

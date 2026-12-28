@@ -1,77 +1,130 @@
-import { Engine } from './core/engine';
-import { Sound } from './core/audio';
-import { Input } from './core/input';
-import type { Tier } from './core/quality';
-import { CHARS, type CharId } from './skater/rig';
-import { RaceMode } from './race/mode';
-import { curvature } from './race/track';
-import { ParkMode } from './park/mode';
+import type { RoomView } from '../shared/protocol';
+import { DEFAULTS, cleanSettings, type Settings } from '../shared/settings';
 import type { GameMode } from './api';
+import { Sound } from './core/audio';
+import { Engine } from './core/engine';
+import { Input } from './core/input';
+import type { Gfx } from './core/quality';
 import { SEASONS, type Season } from './core/weather';
+import { ParkMode } from './park/mode';
+import { RaceMode } from './race/mode';
+import { RoomClient, type RoomEvent } from './race/net';
+import { curvature } from './race/track';
+import { CHARS, isRider, mergeOutfits, wear, type Outfit } from './skater/wardrobe';
+import { Lobby, finish, joinPanel, quickFit, wardrobe } from './ui/screens';
 import { UI, clock } from './ui/ui';
 
-const snd = new Sound(), input = new Input(), canvas = document.getElementById('c') as HTMLCanvasElement;
-let engine: Engine, race: RaceMode | undefined, park: ParkMode | undefined, playing: GameMode | null = null, timed = true, busy = false;
-const saved = localStorage.getItem('ember.rider') as CharId | null, rider = CHARS.find((c) => c.id === saved)?.id ?? 'kai';
+const snd = new Sound(), input = new Input(), canvas = document.getElementById('c') as HTMLCanvasElement, store = localStorage;
+let engine: Engine, race: RaceMode | undefined, park: ParkMode | undefined, playing: GameMode | null = null, timed = true, busy = false, site: Settings = DEFAULTS;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-
+const myFit = (): Outfit => { const r = store.getItem('ember.rider'), who = isRider(r) ? r : 'kai'; return wear(who, store.getItem(`ember.fit.${who}`)); };
+const keepFit = (o: Outfit) => { store.setItem('ember.rider', o.rider); store.setItem(`ember.fit.${o.rider}`, o.id); ui.set.fit = o; };
 const ui = new UI({
-  play: (m, t) => void play(m, t), rider: (c) => { localStorage.setItem('ember.rider', c); snd.start(); }, season: (x) => void season(x), quality: (t) => void quality(t), mute: () => snd.toggle(), click: () => { snd.start(); snd.knock(); },
+  play: (m, t) => void play(m, t), friends: () => friends(), dress: () => void dress(), season: (x) => void season(x), quality: (t) => void quality(t), mute: () => snd.toggle(), click: () => { snd.start(); snd.knock(); },
   resume: () => pause(false), restart: () => restart(), menu: () => void toMenu(), pause: () => pause(true),
-}, { rider, tier: 'high', muted: snd.muted, season: (SEASONS.find((x) => x.id === localStorage.getItem('ember.season'))?.id ?? 'clear') as Season, difficulty: Number(localStorage.getItem('ember.diff') ?? 1) }, input);
+}, { fit: myFit(), gfx: 'auto', muted: snd.muted, season: 'clear', difficulty: Number(store.getItem('ember.diff') ?? 1) }, input);
 
-const line = () => [ui.set.rider, ...CHARS.map((c) => c.id).filter((c) => c !== ui.set.rider)].slice(0, 4);
-const steps = 6; let at = 0; const tick = async (t: string) => { ui.loading(true, ++at / steps, t); await new Promise((r) => setTimeout(r, 30)); };
-
-const warm = (k: number) => ui.loading(true, (5 + k) / steps, 'Warming the bearings');
-async function load(kind: GameMode) {
+// ---- loading
+const steps = 6; let at = 0; const tick = async (t: string) => { ui.loading(true, ++at / steps, t); await new Promise((r) => setTimeout(r, 30)); }, warm = (k: number) => ui.loading(true, (5 + k) / steps, 'Warming the bearings');
+const solo = () => [ui.set.fit, ...CHARS.filter((c) => c.id !== ui.set.fit.rider).slice(0, 3).map((c) => wear(c.id, store.getItem(`ember.fit.${c.id}`)))], nameOf = (o: Outfit) => CHARS.find((c) => c.id === o.rider)!.name;
+interface Grid { crew: Outfit[]; names: string[]; slots: number[]; season: Season; tune: Settings['race'] }
+async function load(kind: GameMode, net?: Grid) {
   busy = true; at = 0; ui.loading(true, 0, 'Waxing up'); engine.paused = false; engine.clear(); race = park = undefined;
   try {
-    if (kind === 'race') { race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, line(), ui.set.difficulty, ui.set.season, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
-    else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.rider, timed, ui.set.season, tick); park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
+    if (kind === 'race') { const crew = net?.crew ?? solo(); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? crew.map(nameOf), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
+    else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, tick); park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
     ui.loading(false);
   } finally { busy = false; }
 }
 const guard = async (f: () => Promise<void>) => { try { await f(); } catch (e) { console.error(e); ui.fail('The level failed to load. Check your connection and reload the page.'); } };
+/** The race world doubles as the menu backdrop. Rebuild it only if something visible changed. */
+const backdrop = async () => { if (!race || race.online || race.season !== ui.set.season || race.crew[0].id !== ui.set.fit.id) await load('race'); else race.restart(ui.set.difficulty); race!.phase = 'attract'; };
 
+// ---- solo play
 const play = (m: GameMode, t: boolean) => guard(async () => {
   if (busy) return; snd.start(); timed = t;
-  if (m === 'race') { if (!race || race.chars[0] !== ui.set.rider || race.season !== ui.set.season) await load('race'); else race.restart(ui.set.difficulty); } else if (!park || park.timed !== t || park.season !== ui.set.season) await load('park');
-  const seen = localStorage.getItem('ember.seen'); begin(m); if (!seen) { localStorage.setItem('ember.seen', '1'); engine.paused = true; ui.how(() => { engine.paused = false; }); }
+  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season) await load('race'); else race.restart(ui.set.difficulty); } else if (!park || park.timed !== t || park.season !== ui.set.season) await load('park');
+  const seen = store.getItem('ember.seen'); begin(m); if (!seen) { store.setItem('ember.seen', '1'); engine.paused = true; ui.how(() => { engine.paused = false; }); }
 });
 function begin(m: GameMode) { playing = m; engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); if (m === 'race') race!.start(); else park!.start(); canvas.focus(); void wake(); }
 let lock: any; async function wake() { try { lock = await (navigator as any).wakeLock?.request('screen'); } catch { /* optional */ } }
-function restart() { if (busy || !playing) return; if (playing === 'race') race!.restart(ui.set.difficulty); begin(playing); }
-function pause(on: boolean) { if (!playing || busy) return; if (on && (engine.paused || race?.phase === 'done' || park?.phase === 'done')) return; engine.paused = on; if (on) { snd.quiet(); snd.suspend(); ui.pause(); } else { input.clear(); snd.resume(); ui.closeOver(); } }
-const toMenu = () => guard(async () => { if (busy) return; playing = null; snd.resume(); snd.quiet(); lock?.release?.(); engine.paused = false; ui.closeOver(); ui.hud(null); if (race) { race.restart(ui.set.difficulty); race.phase = 'attract'; } else if (park) { park.phase = 'attract'; } ui.menu(); });
-const season = (x: Season) => guard(async () => { if (busy) return; localStorage.setItem('ember.season', x); await load('race'); ui.menu(); });
-const quality = (t: Tier) => guard(async () => { const was = playing; engine.setTier(t); ui.set.tier = t; await load(was ?? (park ? 'park' : 'race')); if (was) begin(was); else ui.menu(); });
+function restart() { if (busy || !playing || race?.online) return; if (playing === 'race') race!.restart(ui.set.difficulty); begin(playing); }
+function pause(on: boolean) {
+  if (!playing || busy) return; if (race?.online) { if (on) ui.netMenu(() => void leave()); else ui.closeOver(); return; } if (on && (engine.paused || race?.phase === 'done' || park?.phase === 'done')) return;
+  engine.paused = on; if (on) { snd.quiet(); snd.suspend(); ui.pause(); } else { input.clear(); snd.resume(); ui.closeOver(); }
+}
+const stop = () => { playing = null; snd.resume(); snd.quiet(); lock?.release?.(); engine.paused = false; ui.closeOver(); ui.hud(null); };
+const toMenu = () => guard(async () => { if (busy) return; stop(); if (park) park.phase = 'attract'; else await backdrop(); ui.menu(); });
+const season = (x: Season) => guard(async () => { if (busy) return; store.setItem('ember.season', x); await load('race'); ui.menu(); });
+const quality = (t: Gfx) => guard(async () => { const was = playing; engine.setGfx(t); ui.set.gfx = t; if (room) return; await load(was ?? (park ? 'park' : 'race')); if (was) begin(was); else ui.menu(); });
+const dress = () => guard(async () => {
+  if (busy) return; if (!race || race.online) await load('race'); const r = race!; r.restart(ui.set.difficulty); r.phase = 'dress'; r.spin = 0.45;
+  ui.show(wardrobe(ui.set.fit.rider, ui.set.fit, { pick: (o) => void r.dress(o).catch(() => {}), spin: (d) => { r.spin += d; }, click: () => { snd.start(); snd.knock(); }, done: () => { const o = r.crew[0]; keepFit(o); r.names[0] = nameOf(o); r.phase = 'attract'; r.settle(); ui.menu(); } }));
+});
 
+// ---- online rooms
+let room: RoomClient | undefined, lobby: Lobby | undefined, round = 0, shown = false;
+const link = (code: string) => `${location.origin}/?room=${code}`, urlFor = (code?: string) => history.replaceState(null, '', code ? `/?room=${code}` : '/');
+function friends() { const p = joinPanel(async () => { p.say('Making a room'); try { enter(await RoomClient.create(ui.set.season)); } catch (e) { p.say((e as Error).message); } }, async (code) => { p.say('Looking for the room'); try { const r = await fetch(`/api/rooms/${code}`, { signal: AbortSignal.timeout(9000) }); if (!r.ok) { p.say((await r.json()).error); return; } enter(code); } catch { p.say("Can't reach the server. Check your connection."); } }, () => ui.closeOver()); ui.over(p.e); }
+function connect(code: string) { room?.close(); round = 0; const f = ui.set.fit; room = new RoomClient(code, { name: store.getItem('ember.name') ?? '', rider: f.rider, outfit: f.id }); room.listen = onRoom; urlFor(code); }
+function enter(code: string) { snd.start(); ui.closeOver(); connect(code); openLobby(); }
+function openLobby() {
+  if (!room) return; const c = room; lobby = new Lobby(c.code, link(c.code), SEASONS.map((s) => s.id).filter((s) => site.seasons[s]), {
+    name: (n) => { const k = n.trim().slice(0, 16); if (!k) return; store.setItem('ember.name', k); c.update({ name: k }); }, ready: (v) => c.send({ t: 'me', ready: v }), season: (v) => c.send({ t: 'season', v }), start: () => c.send({ t: 'start' }), kick: (slot) => c.send({ t: 'kick', slot }), leave: () => void leave(), copied: () => { snd.start(); snd.coin(); },
+    fit: () => ui.over(quickFit(ui.set.fit.rider, ui.set.fit.id, (r, o) => { keepFit(o); c.update({ rider: r, outfit: o.id }); }, () => ui.closeOver())),
+  }); ui.show(lobby.root); if (c.room) lobby.update(c.room, c.you, c.up);
+}
+const leave = () => guard(async () => { room?.close(); room = undefined; lobby = undefined; urlFor(); if (busy) return; stop(); await backdrop(); ui.menu(); });
+function onRoom(e: RoomEvent) {
+  const c = room; if (!c) return;
+  if (e.t === 'link') { if (c.room) lobby?.update(c.room, c.you, e.up); if (playing) ui.status(e.up ? '' : 'Connection lost. Reconnecting.'); return; }
+  if (e.t === 'err') { if (!e.fatal) { if (lobby && !playing) ui.ask('Not yet', e.m, 'OK', () => {}); return; } room = undefined; lobby = undefined; urlFor(); void guard(async () => { while (busy) await new Promise((r) => setTimeout(r, 200)); stop(); await backdrop(); ui.menu(); ui.ask('Left the room', e.m, 'OK', () => {}); }); return; }
+  if (e.t === 'go') { race?.go(e.at); ui.status(''); return; }
+  const r = e.room, me = r.members.find((m) => m.slot === e.you); lobby?.update(r, e.you, c.up);
+  if (r.phase === 'loading' && r.round !== round && me && !me.out) { round = r.round; void startRound(r); return; }
+  if (playing === 'race' && race?.online) {
+    if (r.phase === 'loading') waiting(r); else if (r.phase === 'results' || (shown && r.phase === 'racing')) results(r); else if (r.phase === 'lobby') void toLobby();
+  }
+}
+const waiting = (r: RoomView) => { const l = r.members.filter((m) => !m.out && !m.loaded).map((m) => m.name); ui.status(l.length ? `Waiting for ${l.join(', ')}` : ''); };
+const results = (r: RoomView) => { shown = true; ui.hud(null); ui.over(finish(r, room!.you, () => room?.send({ t: 'again' }), () => void leave())); };
+const toLobby = () => guard(async () => { if (busy) return; stop(); if (race) { race.restart(0); race.phase = 'attract'; } openLobby(); });
+const startRound = (r: RoomView) => guard(async () => {
+  const c = room; if (!c) return; while (busy) await new Promise((k) => setTimeout(k, 150)); shown = false; const list = r.members.filter((m) => !m.out).sort((a, b) => (a.slot === c.you ? -1 : b.slot === c.you ? 1 : a.slot - b.slot)), grid: Grid = { crew: list.map((m) => wear(isRider(m.rider) ? m.rider : 'kai', m.outfit)), names: list.map((m) => m.name), slots: list.map((m) => m.slot), season: r.season, tune: r.tune }; c.tracks.clear(); ui.closeOver();
+  const same = race?.season === grid.season && race.crew.length === grid.crew.length && race.crew.every((o, i) => o.id === grid.crew[i].id) && race.sameTune(grid.tune); if (same) race!.rejoin({ room: c, slots: grid.slots }, grid.names); else await load('race', grid);
+  if (room !== c) return; const me = c.room?.members.find((m) => m.slot === c.you); if (!me || me.out || c.room!.round !== r.round) { await toLobby(); ui.ask('Race started without you', 'Loading took too long this time. You are in for the next one.', 'OK', () => {}); return; }
+  ui.show(); lobby = undefined; begin('race'); c.send({ t: 'loaded', round: r.round }); if (c.room) waiting(c.room);
+});
+
+// ---- events
+const bailText: Record<string, string> = { traffic: 'Hit traffic', barrier: 'Clipped the barrier', tree: 'Hugged a tree', 'sketchy landing': 'Sketchy landing', wall: 'Into the wall', 'hung up': 'Hung up', 'too high': 'Too much drop', 'over-rotated': 'Over-rotated', 'missed the catch': 'Missed the catch' }, places = ['', 'First place', 'Second place', 'Third place', 'Fourth place'], n0 = (n: number) => n.toLocaleString('en-US');
 const onRace: NonNullable<RaceMode['onEvent']> = (e) => {
-  if (playing !== 'race') return;
+  if (playing !== 'race' || !race) return; const net = race.online;
   if (e.t === 'count') ui.count(e.n > 0 ? String(e.n) : 'Go'); else if (e.t === 'near' || e.t === 'trick' || e.t === 'slide') ui.toast(e.text, `+${e.pts}`);
-  else if (e.t === 'pass') ui.toast(`Past ${race!.sim.sk[e.who].name}`, `+${e.pts}`);
-  else if (e.t === 'bail') ui.toast(e.by === 'traffic' ? 'Hit traffic' : e.by === 'barrier' ? 'Clipped the barrier' : e.by === 'tree' ? 'Hugged a tree' : e.by === 'sketchy landing' ? 'Sketchy landing' : 'Slam', '', true);
-  else if (e.t === 'finish' && e.id === 0) ui.toast(['', 'You won', 'Second place', 'Third place', 'Fourth place'][e.place] ?? 'Finished');
-  else if (e.t === 'done') { const r = race!.sim.result(); snd.quiet(); ui.hud(null); ui.results('race', ['', 'First place', 'Second place', 'Third place', 'Fourth place'][r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × 50`], ['Style', r.style.toLocaleString('en-US')], ['Position bonus', r.bonus.toLocaleString('en-US')], ['Time bonus', r.timeBonus.toLocaleString('en-US')]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }); }
+  else if (e.t === 'pass') ui.toast(`Past ${race.sim.sk[e.who].name}`, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true);
+  else if (e.t === 'finish' && e.id === 0) { if (net) { net.room.send({ t: 'fin', round, time: Math.round(race.sim.player.finish * 1000), coins: race.sim.player.coins }); ui.toast('Finished'); } else ui.toast(e.place === 1 ? 'You won' : places[e.place] ?? 'Finished'); }
+  else if (e.t === 'done') { snd.quiet(); if (net) { if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }); }
 };
 const onPark: NonNullable<ParkMode['onEvent']> = (e) => {
-  if (playing !== 'park') return;
-  if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'bail') ui.toast({ wall: 'Into the wall', 'hung up': 'Hung up', 'too high': 'Too much drop', 'over-rotated': 'Over-rotated', 'missed the catch': 'Missed the catch' }[e.by] ?? 'Slam', '', true);
-  else if (e.t === 'combo' && e.mult > 1) ui.toast(`${e.pts.toLocaleString('en-US')}`, `${e.mult} trick combo`);
-  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); ui.results('park', 'Time up', [['Best combo', p.best.toLocaleString('en-US')]], p.score, {}); }, 1800);
+  if (playing !== 'park') return; if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true); else if (e.t === 'combo' && e.mult > 1) ui.toast(n0(e.pts), `${e.mult} trick combo`);
+  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); ui.results('park', 'Time up', [['Best combo', n0(p.best)]], p.score, {}); }, 1800);
 };
-
 function frame(dt: number) {
   input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0;
-  if (playing === 'race' && race) { const s = race.sim, p = s.player, o = s.sk.slice(1).sort((a, b) => a.s - b.s), ahead = o.find((k) => k.s > p.s), behind = o.filter((k) => k.s <= p.s).pop(), g = ahead ? `${ahead.name} ${Math.round(ahead.s - p.s)} m ahead` : behind ? `${behind.name} ${Math.round(p.s - behind.s)} m behind` : ''; ui.race({ place: race.place, n: s.sk.length, bend: !!p && p.v > 13 && Math.abs(curvature(p.s + p.v * 0.9)) > 0.0052, time: p.finish || s.time, v: p.v, coins: p.coins, style: p.style, gap: s.started ? g : '', s: s.sk.map((k) => k.s) }); }
+  if (playing === 'race' && race) { const s = race.sim, p = s.player, o = s.sk.slice(1).sort((a, b) => a.s - b.s), ahead = o.find((k) => k.s > p.s), behind = o.filter((k) => k.s <= p.s).pop(), g = ahead ? `${ahead.name} ${Math.round(ahead.s - p.s)} m ahead` : behind ? `${behind.name} ${Math.round(p.s - behind.s)} m behind` : ''; ui.race({ place: race.place, n: s.sk.length, bend: p.v > 13 && Math.abs(curvature(p.s + p.v * 0.9)) > 0.0052, time: p.finish || s.time, v: p.v, coins: p.coins, style: p.style, gap: s.started ? g : '', s: s.sk.map((k) => k.s) }); }
   else if (playing === 'park' && park) { const p = park.player; ui.park({ score: p.score, time: park.time, v: p.speed, combo: p.combo, pts: p.comboPts }); }
 }
 input.onPause = () => pause(!engine.paused || !playing); input.onRestart = () => { if (playing && !engine.paused) restart(); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) { if (playing) pause(true); else snd.suspend(); } else if (!playing) snd.resume(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (playing && !race?.online) pause(true); else if (!playing) snd.suspend(); } else if (!playing) snd.resume(); });
+addEventListener('pagehide', () => { if (room && !playing) room.send({ t: 'bye' }); });
 
 void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
-  ui.set.tier = engine.q.tier; await document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {}); engine.onFrame = frame; await load('race'); engine.start(); ui.menu();
+  ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);
+  if (conf) { site = cleanSettings(conf.settings); mergeOutfits(conf.outfits ?? []); } ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
+  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; ui.set.fit = myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame;
+  // an invite link joins the room straight away; the world loads behind it
+  const code = new URLSearchParams(location.search).get('room')?.toUpperCase(); if (code && site.multiplayer && /^[A-Z0-9]{5}$/.test(code)) { connect(code); for (let i = 0; i < 30 && room && !room.room; i++) await new Promise((r) => setTimeout(r, 100)); const r = room?.room?.season; if (r) ui.set.season = r; }
+  await load('race'); engine.start(); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
 });
-(window as any).__ember = { get engine() { return engine; }, get race() { return race; }, get park() { return park; }, input };
+(window as any).__ember = { get engine() { return engine; }, get race() { return race; }, get park() { return park; }, get room() { return room; }, input };

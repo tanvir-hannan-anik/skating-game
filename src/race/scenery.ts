@@ -19,7 +19,7 @@ function strip(s0: number, s1: number, ds: number, cross: (s: number) => [number
 }
 export interface RaceScene { reset(): void; /** limit far road chunks while the mirror renders */ near(s: number, range: number): () => void; update(dt: number, cam: T.Vector3, s: number): void; obstacles: Map<Obstacle, { mesh: T.Object3D; hitAt: number }>; blob: T.Material; leafT: T.Texture }
 
-export function buildRace(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, clock: () => number, look: Look): RaceScene {
+export function buildRace(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, clock: () => number, look: Look, water: (s: number, t: number) => number): RaceScene {
   const AUTUMN = look.leaves, green = look.pine, GT = new T.Color(look.groundTint), r = rng(99), kit = treeKit(a, look.pine), leafT = leafTex();
   const mats: Record<string, T.Material> = {
     ...buildingMats(a),
@@ -46,7 +46,7 @@ export function buildRace(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, c
     line('paintY', -0.17, 0.13); line('paintY', 0.17, 0.13); line('paintW', -7.15, 0.12); line('paintW', 7.15, 0.12);
     for (let s = Math.ceil(c0 / 9) * 9; s < c1 - 3; s += 9) { line('paintW', -3.72, 0.12, s, s + 3); line('paintW', 3.72, 0.12, s, s + 3); }
     for (let i = 0; i < 7; i++) { // tar snakes and repair patches
-      const s = c0 + r() * (CH - 14), t = -6.4 + r() * 12.8, L = 3 + r() * 9, ph = r() * 9; if (s + L > c1) continue;
+      const s = c0 + r() * (CH - 14), t = -6.4 + r() * 12.8, L = 3 + r() * 9, ph = r() * 9; if (s + L > c1 || [0, 0.25, 0.5, 0.75, 1].some((k) => water(s + L * k, t) > 0.05 || water(s + L * k, t + 1.6) > 0.05)) continue;
       b.add('tar', strip(s, s + L, 0.5, (q2) => { const w = Math.sin(q2 * 1.3 + ph) * 0.24 + Math.sin(q2 * 3.7 + ph) * 0.08; return [[t + w - 0.028, 0.041], [t + w + 0.028, 0.041]]; }, (s2, t2) => [t2, s2]));
       if (i < 2) { const w = 1 + r() * 1.5, L2 = 1.6 + r() * 4; b.add('patchM', strip(s, s + L2, 1, () => [[t, 0.038], [t + w, 0.038]], (s2, t2) => [t2 / 3, s2 / 3])); }
     }
@@ -128,8 +128,8 @@ export function buildRace(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, c
     reset() { for (const [o, v] of obstacles) { o.hit = undefined; v.hitAt = 0; v.mesh.children[0].position.set(0, 0, 0); v.mesh.children[0].rotation.set(0, 0, 0); } },
     update(dt, cam, s) {
       for (const c of chunks) c.g.visible = c.s + CH > s - 45 && c.s < s + q.view;
-      for (const l of lawns) l.m.visible = l.s + CH > s - 12 && l.s < s + (q.grass > 0.9 ? 130 : 85);
-      for (const gv of groves) gv.v.update(cam, q.lod, q.shadowDist * 1.35, q.card);
+      for (const l of lawns) l.m.visible = l.s + CH > s - 12 && l.s < s + q.lawn;
+      for (const gv of groves) gv.v.update(cam, q.lod, q.shadowDist, q.card);
       lake.offset.set(U.time.value * 0.006, U.time.value * 0.011);
       for (const [o, v] of obstacles) { v.mesh.visible = o.s > s - 30 && o.s < s + 320; if (o.hit && !v.hitAt) v.hitAt = o.hit; if (v.hitAt) { const age = clock() - v.hitAt; if (o.kind === 'plank') v.mesh.children[0].rotation.x = Math.sin(Math.min(age, 0.5) * 18) * 0.07 * Math.max(0, 1 - age * 2); else if (o.kind === 'cone' || o.kind === 'barrier') { const k = Math.min(1, age / 0.5), c = v.mesh.children[0]; c.rotation.x = (k * Math.PI) / 2; c.position.set(0, 0.12 * k + Math.sin(k * Math.PI) * (o.kind === 'cone' ? 0.6 : 0.15), k * (o.kind === 'cone' ? 2.4 : 0.9)); } } }
     },
@@ -206,7 +206,7 @@ function truss(b: Batch, P: (s: number, x: number, h: number) => T.Vector3, S0: 
 }
 /** Everything beyond the verge: valley sides, lake, mountains, far forest. */
 function landscape(scene: T.Scene, a: Assets, q: Quality, mats: Record<string, T.Material>, r: () => number, look: Look) {
-  const AUTUMN = look.leaves, green = look.pine, end = K.centre(K.LENGTH), x0 = -620, x1 = 760, z1 = 160, z0 = end.z - 420, cs = q.tier === 'low' ? 16 : q.tier === 'medium' ? 13 : 10, nx = Math.round((x1 - x0) / cs), nz = Math.round((z1 - z0) / cs);
+  const AUTUMN = look.leaves, green = look.pine, end = K.centre(K.LENGTH), x0 = -620, x1 = 760, z1 = 160, z0 = end.z - 420, cs = q.tier === 'lite' ? 16 : q.tier === 'standard' ? 13 : 10, nx = Math.round((x1 - x0) / cs), nz = Math.round((z1 - z0) / cs);
   const nr: { s: number; t: number; d: number }[] = [], H = (x: number, z: number) => { const n = K.nearest(x, z); nr.push(n); const y = K.roadY(n.s), g = K.terrain(n.s, n.t, x, z), cut = n.d < 33 && (K.zoneAt(n.s) !== 'bridge') ? -2.2 * (1 - smooth(26, 40, n.d)) : 0; return y + g + cut; };
   const g = surface(nx, nz, (u, v, p) => { p.set(x0 + (x1 - x0) * u, 0, z1 - (z1 - z0) * v); p.y = H(p.x, p.z); return [p.x / 13, p.z / 13]; });
   const col = new Float32Array(g.attributes.position.count * 3), nn = g.attributes.normal, pp = g.attributes.position; const c = new T.Color(), cr = new T.Color(0x8d8073), cg = new T.Color(green ? 0xffffff : 0x8c6a3a), cw = new T.Color(0xb09a78);
@@ -216,7 +216,7 @@ function landscape(scene: T.Scene, a: Assets, q: Quality, mats: Record<string, T
   const fir: any[] = [], map: any[] = [], tot = Math.round(8500 * q.trees);
   for (let i = 0; i < tot * 2 && fir.length + map.length < tot; i++) { const x = x0 + 20 + r() * (x1 - x0 - 40), z = z0 + 20 + r() * (z1 - z0 - 40), n = K.nearest(x, z); if (n.d < 52 || (K.urban(n.s) > 0.4 && n.d < 46)) continue; const y = K.roadY(n.s) + K.terrain(n.s, n.t, x, z); if (y < 2.2) continue; const k = fbm(x * 0.01 + 5, z * 0.01), f = k > 0.5; (f ? fir : map).push({ x, y, z, s: f ? 12 + r() * 11 : 9 + r() * 7, c: f ? new T.Color().setHSL(green ? 0.3 + r() * 0.06 : 0.24 + r() * 0.07, 0.45, 0.14 + r() * 0.08) : new T.Color(AUTUMN[Math.floor(r() * 8)]).multiplyScalar(0.5) }); }
   // mountains: ridged noise ring around the lake
-  const MS = 9000, mn = q.tier === 'low' ? 96 : q.tier === 'medium' ? 124 : 170, cz = (z0 + z1) / 2 - 500, mh = (x: number, z: number) => { const dx = Math.max(x0 - x, x - x1, 0), dz = Math.max(z0 - 260 - z, z - z1 - 120, 0), d = Math.hypot(dx, dz), k = smooth(60, 1500, d), rd = 1 - Math.abs(fbm(x * 0.0011 + 3, z * 0.0011, 5) * 2 - 1), rr = 1 - Math.abs(fbm(x * 0.0042, z * 0.0042 + 8, 4) * 2 - 1); return -14 + k * (rd * rd * 560 + rr * 95 * rd) - 30 * (1 - k); };
+  const MS = 9000, mn = q.tier === 'lite' ? 96 : q.tier === 'standard' ? 124 : 170, cz = (z0 + z1) / 2 - 500, mh = (x: number, z: number) => { const dx = Math.max(x0 - x, x - x1, 0), dz = Math.max(z0 - 260 - z, z - z1 - 120, 0), d = Math.hypot(dx, dz), k = smooth(60, 1500, d), rd = 1 - Math.abs(fbm(x * 0.0011 + 3, z * 0.0011, 5) * 2 - 1), rr = 1 - Math.abs(fbm(x * 0.0042, z * 0.0042 + 8, 4) * 2 - 1); return -14 + k * (rd * rd * 560 + rr * 95 * rd) - 30 * (1 - k); };
   const mg = surface(mn, mn, (u, v, p) => { p.set((u - 0.5) * MS + 60, 0, cz + (0.5 - v) * MS); p.y = mh(p.x, p.z); return [p.x / 40, p.z / 40]; }), mc = new Float32Array(mg.attributes.position.count * 3), mp = mg.attributes.position, mnm = mg.attributes.normal;
   const f1 = new T.Color(look.far[0]), f2 = new T.Color(look.far[1]), rk = new T.Color(look.far[2]), sd = new T.Color(0xc0a98a);
   for (let i = 0; i < mp.count; i++) { const y = mp.getY(i), st = 1 - mnm.getY(i), n = fbm(mp.getX(i) * 0.006, mp.getZ(i) * 0.006); c.copy(f1).lerp(f2, smooth(0.45, 0.65, n)).lerp(rk, clamp(smooth(0.2, 0.42, st) + smooth(260, 460, y))).lerp(sd, 1 - smooth(1, 9, y)); mc.set([c.r, c.g, c.b], i * 3); }

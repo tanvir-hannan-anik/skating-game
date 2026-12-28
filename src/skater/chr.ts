@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { Adj, Hsv } from './wardrobe';
 import { U, type Assets } from '../core/assets';
 
 /** Packed character produced by tools/charlab: quantised vertices, three index lists (LOD0, LOD1, face features), skeleton, hair springs. */
@@ -14,6 +15,12 @@ export function loadChr(a: Assets, id: string) {
     return { geo: mk(0), low: mk(1), face: mk(2), springs: h.springs, bones: h.bones.map((b: any[]) => ({ name: b[0], parent: b[1], pos: new T.Vector3(b[2], b[3], b[4]) })) };
   })())); return p;
 }
+export interface Tint { top: { value: T.Vector3 }; pants: { value: T.Vector3 }; hair: { value: T.Vector3 } }
+const vec = (h?: Hsv) => new T.Vector3((h?.[0] ?? 0) * (Math.PI / 180), h?.[1] ?? 1, h?.[2] ?? 1);
+export const tintUniforms = (a?: Adj): Tint => ({ top: { value: vec(a?.top) }, pants: { value: vec(a?.pants) }, hair: { value: vec(a?.hair) } });
+export function setTint(t: Tint, a?: Adj) { t.top.value.copy(vec(a?.top)); t.pants.value.copy(vec(a?.pants)); t.hair.value.copy(vec(a?.hair)); }
+/** Recolour by atlas region (garment top, trousers) and by part (hair). Works in display space so results match the menu swatches. */
+const TINT = `uniform vec3 tTop,tPants,tHair; vec3 tint1(vec3 c,vec3 h){ c=sqrt(max(c,0.)); float co=cos(h.x),si=sin(h.x),k=(1.-co)/3.,q=.57735*si; c=vec3(dot(c,vec3(co+k,k-q,k+q)),dot(c,vec3(k+q,co+k,k-q)),dot(c,vec3(k-q,k+q,co+k))); float l=dot(c,vec3(.3,.59,.11)); c=clamp((l+(c-l)*h.y)*h.z,0.,1.); return c*c; }`;
 export interface Gust { value: number } // shared per rider: 0 still .. 1 flat out
 const WIND = `uniform float uTime,uGust; attribute vec4 aFx; varying vec3 vFx;
 vec3 flutter(vec3 p, vec3 n){ float f=aFx.z; if(f<.01) return vec3(0.); float s=.25+uGust; float w=sin(p.y*17.+p.x*9.-uTime*(7.+9.*uGust))*.55+sin(p.y*31.-p.x*23.+uTime*(11.+13.*uGust))*.3+sin(uTime*2.3+p.x*5.)*.35;
@@ -22,16 +29,17 @@ let ramp: T.DataTexture | undefined;
 /** Soft three-tone ramp: crisp enough to read as anime, soft enough to avoid banding. */
 function gradient() { if (ramp) return ramp; const n = 64, d = new Uint8Array(n * 4), st = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }; for (let i = 0; i < n; i++) { const x = i / (n - 1), v = 0.2 + 0.42 * st(0.4, 0.5, x) + 0.38 * st(0.62, 0.76, x); d.fill(v * 255, i * 4, i * 4 + 3); d[i * 4 + 3] = 255; } ramp = new T.DataTexture(d, n, 1); ramp.minFilter = ramp.magFilter = T.LinearFilter; ramp.needsUpdate = true; return ramp; }
 
-export function animeMaterial(map: T.Texture, gust: Gust, wet: { value: number }, face = false) {
+export function animeMaterial(map: T.Texture, gust: Gust, wet: { value: number }, tint: Tint, face = false) {
   const m = new T.MeshToonMaterial({ map, gradientMap: gradient(), side: face ? T.FrontSide : T.DoubleSide, alphaTest: face ? 0.02 : 0.5, transparent: face, depthWrite: !face });
   if (face) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2; }
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uTime: U.time, uGust: gust, uSunDir: U.sunDir, uSunCol: U.sunColor, uWet: wet });
+    Object.assign(s.uniforms, { uTime: U.time, uGust: gust, uSunDir: U.sunDir, uSunCol: U.sunColor, uWet: wet, tTop: tint.top, tPants: tint.pants, tHair: tint.hair });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${WIND}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n vFx=aFx.xyz; transformed+=flutter(position,normal);');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFx; uniform vec3 uSunDir,uSunCol; uniform float uWet;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFx; uniform vec3 uSunDir,uSunCol; uniform float uWet;\n' + TINT)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n { float pt=vFx.x*255./60.; if(pt>1.5&&pt<2.5) diffuseColor.rgb=tint1(diffuseColor.rgb,tHair); else if(pt>.5&&pt<1.5) diffuseColor.rgb=tint1(diffuseColor.rgb,vMapUv.y>.5&&vMapUv.x>.5?tPants:tTop); }`)
       .replace('#include <opaque_fragment>', `{
         float part=vFx.x*255./60.; float gl=vFx.y; vec3 L=normalize((viewMatrix*vec4(uSunDir,0.)).xyz), E=normalize(vViewPosition), H=normalize(L+E), Nn=normalize(normal);
-        vec3 base=diffuseColor.rgb; float lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(base*uSunCol,vec3(.33)),.02)*.55,0.,1.);
+        vec3 base=diffuseColor.rgb; { vec3 id=reflectedLight.indirectDiffuse, am=id/max(base,vec3(.02)); outgoingLight+=(base*dot(am,vec3(.3,.5,.2))*vec3(1.03,.985,1.)-id)*.8; } /* grass bounce would turn skin and white cloth green */ float lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(base*uSunCol,vec3(.33)),.02)*.55,0.,1.);
         float nh=max(dot(Nn,H),0.), nv=max(dot(Nn,E),0.), rim=pow(1.-nv,3.2); vec3 up=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);
         if(part<.5||part>2.5){ outgoingLight=mix(outgoingLight*vec3(1.05,.9,.88),outgoingLight,smoothstep(.1,.6,lit)); outgoingLight+=base*vec3(1.,.55,.42)*rim*.22; if(part>2.5) outgoingLight+=base*.28; }
         else if(part<1.5){ // coated fabric: a broad soft sheen, a tight highlight, bright grazing edge

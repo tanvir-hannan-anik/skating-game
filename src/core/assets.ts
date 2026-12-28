@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Quality } from './quality';
 import { SKYU, SKY_GLSL } from './sky';
+import { RIP } from './ripples';
 
 /** Uniforms shared by every patched material. */
 export const U = {
@@ -9,6 +10,7 @@ export const U = {
   sunDir: { value: new T.Vector3(0, 0.4, -1).normalize() },
   sunColor: { value: new T.Color(1, 0.8, 0.55) },
   gust: { value: 1 },
+  /** drifting cloud shadows over sunlit ground */ cloud: { value: 0 },
   mist: { value: new T.Vector4(0, 0, 0.02, 0) }, // strength, base height, falloff, unused
 };
 /** Everything a wet surface needs; one set shared by all of them. */
@@ -137,17 +139,20 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
       rough += `roughnessFactor*=.86+.2*fxF(vWP.xz*.23);`;
     }
     if (fx.wet) {
-      Object.assign(s.uniforms, WET, { skyMap: SKYU.map, skyRot: SKYU.rot, skyK: SKYU.k });
-      f = f.replace('void main() {', `uniform float uWet,uPud,uRain,uRefOn; uniform sampler2D tPud,tRef; uniform mat4 uRefM; uniform vec3 uWetN; float gPud,gDamp; vec2 gRip; ${SKY_GLSL}
-        vec2 rip(vec2 p,float t){ vec2 g=vec2(0.); for(int k=0;k<2;k++){ vec2 q=p*(k==0?1.35:2.3)+float(k)*7.3; vec2 c=floor(q); float h=fxH(c+float(k)*3.7); float ph=fract(t*(.9+h*.5)+h*7.); vec2 o=q-c-.5-(vec2(fxH(c+1.3),fxH(c+4.1))-.5)*.5; float d=length(o); float w=sin((d-ph*.5)*52.)*smoothstep(.07,0.,abs(d-ph*.5))*(1.-ph); g+=o/(d+.001)*w; } return g; }\nvoid main() {`);
-      col += fx.wet === 'road' ? `{ vec2 st=vMapUv*4.; float pm=texture2D(tPud,vec2((st.y+60.)/2220.,(st.x+8.)/16.)).r; pm+=(fxF(vWP.xz*1.3)-.5)*.2*step(.05,pm); gPud=smoothstep(.5,.56,pm)*min(uPud,1.); gDamp=max(uWet,smoothstep(.3,.52,pm)*min(uPud,1.)); }`
-        : fx.wet === 'flat' ? `{ float pm=fxF(vWP.xz*.11+3.)*.62+fxF(vWP.xz*.45)*.38; float fl=smoothstep(.985,.999,normalize(cross(dFdx(vWP),dFdy(vWP))).y); gPud=smoothstep(.56,.6,pm)*min(uPud,1.)*fl*step(abs(vWP.y),.02); gDamp=max(uWet,smoothstep(.4,.57,pm)*min(uPud,1.)*fl); }` : `gPud=0.; gDamp=uWet;`;
-      col += `gRip=uRain>.01?rip(vWP.xz,uTime)*uRain:vec2(0.); gRip+=vec2(fxN(vWP.xz*2.1+uTime*.6)-.5,fxN(vWP.zx*2.3-uTime*.5)-.5)*.1; diffuseColor.rgb*=mix(1.,.5,gDamp); diffuseColor.rgb*=mix(1.,.55,gPud);`;
-      rough += `roughnessFactor=mix(roughnessFactor,.34,gDamp*.85); roughnessFactor=mix(roughnessFactor,.06,gPud);`;
-      nor += `{ vec3 fl=normalize((viewMatrix*vec4(normalize(uWetN+vec3(gRip.x,0.,gRip.y)*.16),0.)).xyz); normal=normalize(mix(normal,fl,gPud*.97)); }`;
-      out += `{ vec3 V=normalize(cameraPosition-vWP); float cs=max(dot(V,uWetN),0.); float fr=mix(.42,1.,pow(1.-cs,2.4)); vec2 dst=gRip*(.02+.03*gPud); vec3 rf; vec3 rd=reflect(-V,normalize(uWetN+vec3(dst.x,0.,dst.y)*2.)); rd.y=max(rd.y,.01);
-        if(uRefOn>.5){ vec4 rc=uRefM*vec4(vWP,1.); vec2 ru=rc.xy/rc.w+dst; float lb=(1.-gPud)*3.2; rf=textureLod(tRef,clamp(ru,.002,.998),lb).rgb; if(gPud<.5) rf=rf*.6+textureLod(tRef,clamp(ru-vec2(0.,.03),.002,.998),4.).rgb*.4; } else rf=skyAt(rd,gPud>.5?1.:4.)*.8;
-        float k=gPud*fr*.94+(1.-gPud)*gDamp*pow(1.-cs,3.)*.62; outgoingLight=mix(outgoingLight,rf,clamp(k,0.,1.)); }`;
+      Object.assign(s.uniforms, WET, RIP, { skyMap: SKYU.map, skyRot: SKYU.rot, skyK: SKYU.k });
+      f = f.replace('void main() {', `uniform float uWet,uPud,uRain,uRefOn; uniform sampler2D tPud,tRef,tRip,tWav; uniform mat4 uRefM; uniform vec3 uWetN; uniform vec4 uRipO; float gPud,gDamp,gDeep; vec2 gRip; ${SKY_GLSL}\nvoid main() {`);
+      // where water stands: an antialiased shoreline, a depth estimate and a damp margin around it
+      col += fx.wet === 'road' ? `{ vec2 st=vMapUv*4.; float pm=texture2D(tPud,vec2((st.y+60.)/2220.,(st.x+8.)/16.)).r; pm+=(fxF(vWP.xz*1.3)-.5)*.2*step(.05,pm); float aa=clamp(fwidth(pm),.012,.09); gPud=smoothstep(.53-aa,.53+aa,pm)*min(uPud,1.); gDeep=smoothstep(.5,.78,pm)*gPud; gDamp=max(uWet,smoothstep(.3,.52,pm)*min(uPud,1.)); }`
+        : fx.wet === 'flat' ? `{ float pm=fxF(vWP.xz*.11+3.)*.62+fxF(vWP.xz*.45)*.38; float fl=smoothstep(.985,.999,normalize(cross(dFdx(vWP),dFdy(vWP))).y); float aa=clamp(fwidth(pm),.006,.05); gPud=smoothstep(.58-aa,.58+aa,pm)*min(uPud,1.)*fl*step(abs(vWP.y),.02); gDeep=smoothstep(.57,.72,pm)*gPud; gDamp=max(uWet,smoothstep(.4,.57,pm)*min(uPud,1.)*fl); }` : `gPud=0.; gDeep=0.; gDamp=uWet;`;
+      col += `gRip=vec2(0.); if(gPud>.01){ vec2 w1=texture2D(tWav,vWP.xz*.19+uTime*vec2(.017,.011)).rg+texture2D(tWav,vWP.zx*.47-uTime*vec2(.021,.029)).rg-1.; gRip=w1*(.05+.1*uRain); vec2 ru=(vWP.xz-uRipO.xy)*uRipO.z+.5; vec2 ed=min(ru,1.-ru); if(uRipO.w>.5&&min(ed.x,ed.y)>0.){ float e=.0045; gRip+=vec2(texture2D(tRip,ru-vec2(e,0.)).r-texture2D(tRip,ru+vec2(e,0.)).r,texture2D(tRip,ru-vec2(0.,e)).r-texture2D(tRip,ru+vec2(0.,e)).r)*.8; } }
+        diffuseColor.rgb*=mix(1.,.5,gDamp); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.42,.5,.52),gPud*(.45+.55*gDeep));`;
+      rough += `roughnessFactor=mix(roughnessFactor,.34,gDamp*.85); roughnessFactor=mix(roughnessFactor,.05,gPud);`;
+      nor += `{ vec3 fl=normalize((viewMatrix*vec4(normalize(uWetN+vec3(gRip.x,0.,gRip.y)*.55),0.)).xyz); normal=normalize(mix(normal,fl,gPud*.98)); }`;
+      out += `{ vec3 V=normalize(cameraPosition-vWP); float dist=length(cameraPosition-vWP); vec3 N=normalize(uWetN+vec3(gRip.x,0.,gRip.y)*.55); float cs=max(dot(V,N),0.); float fr=mix(.5,1.,pow(1.-cs,2.2))*mix(.72,1.,gDeep); vec3 rd=reflect(-V,N); rd.y=max(rd.y,.008); vec3 sk=skyAt(rd,gPud>.5?0.:4.); vec3 rf=sk;
+        if(uRefOn>.5){ vec2 dst=gRip*(.075/(1.+dist*.035)); vec4 rc=uRefM*vec4(vWP,1.); vec2 ru=rc.xy/rc.w+vec2(dst.x,dst.y); vec2 ed=min(ru,1.-ru); float ok=smoothstep(0.,.03,min(ed.x,ed.y))*(1.-smoothstep(70.,150.,dist)*.85);
+          if(gPud>.01){ rf=mix(sk,textureLod(tRef,ru,(1.-gPud)*3.).rgb,ok); } else if(gDamp>.05){ vec3 st=textureLod(tRef,ru,3.).rgb+textureLod(tRef,ru-vec2(0.,.035),3.4).rgb+textureLod(tRef,ru+vec2(0.,.035),3.4).rgb+textureLod(tRef,ru-vec2(0.,.08),4.).rgb; rf=mix(sk,st*.25,ok); } }
+        rf*=mix(vec3(1.),vec3(.93,.98,1.),gPud); float gl=pow(max(dot(rd,uSunDir),0.),900.)*gPud*(1.-uRain); float k=gPud*fr*.96+(1.-gPud)*gDamp*pow(1.-cs,3.)*.6;
+        outgoingLight=mix(outgoingLight,rf,clamp(k,0.,1.))+uSunCol*gl*5.; float lip=gPud*(1.-gPud)*4.; outgoingLight*=1.-lip*.22; }`;
     }
     if (fx.worn) col += `{ float n=fxF(vWP.xz*2.3)*.55+fxN(vWP.xz*19.)*.45; if(n>fxA.z) discard; diffuseColor.rgb*=.72+.5*fxN(vWP.xz*7.); }`;
     if (fx.glow) emi += `{ vec3 vd=normalize(vWP-cameraPosition); float b=pow(max(dot(vd,uSunDir),0.),3.); totalEmissiveRadiance+=diffuseColor.rgb*uSunCol*fxA.w*(.22+b*1.5); }`;
@@ -155,6 +160,7 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
       f = f.replace('#include <normal_fragment_begin>', T.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
       col += `{ vec2 ts=vMapUv*512.; float ml=max(0.,.5*log2(max(dot(dFdx(ts),dFdx(ts)),dot(dFdy(ts),dFdy(ts)))+1e-6)); diffuseColor.a*=1.+ml*.32; }`;
     }
+    s.uniforms.uCloud = U.cloud; f = f.replace('void main() {', 'uniform float uCloud;\nvoid main() {').replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n if(uCloud>0.){ float cl=1.-uCloud*smoothstep(.46,.66,fxF(vWP.xz*.0075+uTime*vec2(.011,.006))); reflectedLight.directDiffuse*=cl; reflectedLight.directSpecular*=cl; }`);
     f = f.replace('#include <color_fragment>', `#include <color_fragment>\n${col}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${rough}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${nor}`).replace('#include <opaque_fragment>', `${out}\n#include <opaque_fragment>`)

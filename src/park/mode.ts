@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { U, WET, setFogSun, type Assets } from '../core/assets';
+import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
+import { Ripples } from '../core/ripples';
 import { Mirror } from '../core/mirror';
 import { PARK, type Look, type Season } from '../core/weather';
 import type { Sound } from '../core/audio';
@@ -11,6 +13,7 @@ import { Burst, FallingLeaves, Rain } from '../core/particles';
 import { makeSky } from '../core/sky';
 import { disposeScene } from '../race/mode';
 import { SkaterRig, restPose, type CharId, type Pose } from '../skater/rig';
+import { wear, type Outfit } from '../skater/wardrobe';
 import { leafTex } from '../world/trees';
 import { ParkLayout } from './layout';
 import { ParkSkater, ParkWorld, type PkEv, type PkInput } from './physics';
@@ -26,19 +29,19 @@ interface Npc { k: ParkSkater; rig: SkaterRig; pose: Pose; q: T.Quaternion; aim:
 export class ParkMode implements Mode {
   scene = new T.Scene(); camera = new T.PerspectiveCamera(62, 1, 0.12, 2500); blur = 0; hurt = 0; look!: Look; season!: Season; sun!: T.Vector3; shafts = 0; glow: [number, number, number] = [1, 1, 1]; grade!: Look['grade']; private mirror?: Mirror; private rain?: Rain; private wetU = { value: 0 };
   world = new ParkWorld(new ParkLayout()); player = new ParkSkater(this.world, ...SPAWN); phase: 'attract' | 'play' | 'done' = 'attract'; time = 120; onEvent?: (e: ParkOut) => void;
-  private rig!: SkaterRig; private pose = restPose(); private q4 = new T.Quaternion(); private npc: Npc[] = []; private env!: { update(c: T.Vector3): void }; light = new T.DirectionalLight(0xffffff, 4); private fx!: Burst; private leaves!: FallingLeaves; private sky?: { dispose(): void };
+  private rig!: SkaterRig; private pose = restPose(); private q4 = new T.Quaternion(); private npc: Npc[] = []; private env!: { update(c: T.Vector3): void }; light = new SunLight(0xffffff, 4); private rip?: Ripples; focus: T.Vector3 | null = null; private fx!: Burst; private leaves!: FallingLeaves; private sky?: { dispose(): void };
   private yaw = Math.PI; private cp = V(); private aim = V(); private shake = 0; private fov = 62; private wasV = 0; private lag = V();
-  private constructor(private qual: Quality, private snd: Sound, public timed: boolean) {}
-  static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, char: CharId, timed: boolean, season: Season, tick: (t: string) => Promise<void>) {
-    const m = new ParkMode(q, snd, timed), s = m.scene, l = (m.look = PARK[season]); m.season = season; m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts * 0.7; m.glow = l.glow; setFogSun(l.sun, l.rain ? [1, 1, 1] : [1.3, 1.1, 0.9], [l.mist * 0.12, 0, 0.08]); U.sunDir.value.copy(l.sun); U.sunColor.value.setRGB(...l.glow); U.wind.value = l.rain ? 1.5 : 1; s.fog = new T.FogExp2(new T.Color(...l.fog), l.fogD);
+  private constructor(private qual: Quality, private snd: Sound, public timed: boolean, private secs: number) {}
+  static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, fit: Outfit, timed: boolean, secs: number, season: Season, tick: (t: string) => Promise<void>) {
+    const m = new ParkMode(q, snd, timed, secs), s = m.scene, l = (m.look = PARK[season]); m.season = season; m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts * 0.7; m.glow = l.glow; setFogSun(l.sun, l.rain ? [1, 1, 1] : [1.3, 1.1, 0.9], [l.mist * 0.12, 0, 0.08]); U.sunDir.value.copy(l.sun); U.sunColor.value.setRGB(...l.glow); U.wind.value = l.rain ? 1.5 : 1; s.fog = new T.FogExp2(new T.Color(...l.fog), l.fogD);
     await tick(l.rain ? 'Gathering the clouds' : 'Setting the sun'); const map = a.tex(`sky/${l.sky}.webp`, true); await a.ready(map); m.sky = makeSky(r, s, a, l, map); const hemi = new T.HemisphereLight(l.hemi[0], l.pine ? 0x8a8378 : l.hemi[1], l.hemi[2]); hemi.layers.enable(1); s.add(hemi);
-    m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.uRefOn.value = 0; WET.uWetN.value.set(0, 1, 0); if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror * 0.9); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map;
-    const k = m.light, d = Math.min(q.shadowDist, 62); k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); Object.assign(k.shadow.camera, { left: -d, right: d, top: d, bottom: -d, near: 1, far: 260 }); k.shadow.bias = -0.0003; k.shadow.normalBias = 0.05; k.shadow.radius = 2.4; s.add(k, k.target);
-    await tick('Pouring concrete'); m.env = buildPark(s, a, q, m.world.layout, l); m.fx = new Burst(q.tier === 'low' ? 160 : 320, new T.Color(1, 0.82, 0.68)); s.add(m.fx.mesh); m.leaves = new FallingLeaves(Math.round(q.leaves * 0.3 * Math.min(1, l.falling + 0.1)), l.leaves, leafTex(), new T.Color(...l.ambLeaf)); s.add(m.leaves.mesh); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); }
-    await tick('Waxing the ledges'); const others = (['mika', 'toma', 'rin', 'kai'] as CharId[]).filter((c) => c !== char).slice(0, q.tier === 'low' ? 1 : 2), rigs = await Promise.all([char, ...others].map((c) => SkaterRig.load(a, c, m.wetU))); m.rig = rigs[0]; rigs.forEach((g) => { g.layer(1); s.add(g.root); });
+    m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.uRefOn.value = 0; WET.uWetN.value.set(0, 1, 0); if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 18, l.rain); U.cloud.value = l.cloud * 0.8;
+    const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); k.position.copy(l.sun); k.shadow.camera.near = 0.5; k.shadow.camera.far = Math.min(q.shadowDist, 130); k.shadow.bias = -0.0004; k.shadow.normalBias = 0.05; k.shadow.radius = 1.6; s.add(k);
+    await tick('Pouring concrete'); m.env = buildPark(s, a, q, m.world.layout, l); m.fx = new Burst(q.tier === 'lite' ? 160 : 320, new T.Color(1, 0.82, 0.68)); s.add(m.fx.mesh); m.leaves = new FallingLeaves(Math.round(q.leaves * 0.3 * Math.min(1, l.falling + 0.1)), l.leaves, leafTex(), new T.Color(...l.ambLeaf)); s.add(m.leaves.mesh); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); }
+    await tick('Waxing the ledges'); const others = (['mika', 'toma', 'rin', 'kai'] as CharId[]).filter((c) => c !== fit.rider).slice(0, q.tier === 'lite' ? 1 : 2), rigs = await Promise.all([fit, ...others.map((o) => wear(o))].map((c) => SkaterRig.load(a, c, m.wetU))); m.rig = rigs[0]; rigs.forEach((g) => { g.layer(1); s.add(g.root); });
     [[-4, 5, 0.5], [-20, -18, 1.4]].slice(0, others.length).forEach(([x, z, y], i) => m.npc.push({ k: new ParkSkater(m.world, x, z, y), rig: rigs[i + 1], pose: restPose(), q: new T.Quaternion(), aim: i * 5, t: 0, hold: 0 })); m.sync(1); m.cam(1, true); return m;
   }
-  start() { this.player.spawn(...SPAWN); this.player.score = this.player.best = 0; this.player.combo = []; this.player.comboPts = 0; this.time = 120; this.phase = 'play'; this.yaw = Math.PI; this.cam(1, true); }
+  start() { this.player.spawn(...SPAWN); this.player.score = this.player.best = 0; this.player.combo = []; this.player.comboPts = 0; this.time = this.secs; this.phase = 'play'; this.yaw = Math.PI; this.cam(1, true); }
   private brain(n: Npc, dt: number): PkInput {
     const k = n.k, [tx, tz] = TARGETS[n.aim % TARGETS.length], d = V(tx - k.pos.x, 0, tz - k.pos.z); n.t += dt; if (d.length() < 3.5 || n.t > 9) { n.aim = Math.floor(Math.random() * TARGETS.length); n.t = 0; } d.normalize(); const f = V(k.fwd.x, 0, k.fwd.z).normalize(), cr = f.z * d.x - f.x * d.z, dot = f.dot(d); n.hold -= dt; if (k.mode === 'ground' && n.hold < -2.4 && k.v > 4 && Math.random() < dt * 0.7) n.hold = 0.3;
     return { ...NO, steer: k.mode === 'ground' ? clamp(-(dot < 0 ? Math.sign(cr || 1) : cr) * 1.3, -1, 1) : 0, push: k.v < 6.5, jump: n.hold > 0, flip: k.mode === 'air' && k.airT < 0.1 && k.vel.y > 3.6 && Math.random() < 0.1 };
@@ -64,12 +67,13 @@ export class ParkMode implements Mode {
     // when the direction of travel reverses the rider keeps facing the same way, so the target never jumps
     q.slerp(want, 1 - Math.exp(-(k.mode === 'air' ? 30 : 18) * dt)); rig.root.quaternion.copy(q); rig.root.position.copy(k.pos);
     Object.assign(po, { speed: k.speed, steer: k.steer * (k.fakie ? -1 : 1), lean: k.mode === 'ground' ? clamp(k.steer * Math.min(k.v / 7, 1) * 0.75, -0.8, 0.8) * (k.fakie ? -1 : 1) : 0, crouch: k.crouch, pushT: k.pushT, air: k.mode === 'air', airT: k.airT, vy: k.vel.y, flipT: k.flipT, shuvT: k.shuvT, grab: k.grabT > 0.05 && k.mode === 'air', grind: k.mode === 'grind', boardYaw: k.mode === 'grind' ? k.grindYaw : 0, bailT: k.mode === 'bail' ? k.bailT : -1, fakie: k.fakie, landT: k.landT, cheer: k === this.player && this.phase === 'done' ? 1 : 0 }); rig.update(dt, po);
+    rig.ground(k.mode === 'ground' ? 0 : 9);
     if (k.mode === 'grind') { const w = k.pos.clone().addScaledVector(k.fwd, (Math.random() - 0.5) * 0.42); this.fx.emit('spark', k.grind!.kind === 'rail' || k.grind!.kind === 'coping' ? 3 : 1, w, { vel: k.fwd.clone().multiplyScalar(-1.6), spread: 2.4, up: 1.7, size: [0.022, 0.008], life: 0.4, color: [0xffb347, 0xffd98a], alpha: 1, jitter: 0.05 }); }
     else if (k.mode === 'ground' && k.v > 5 && Math.random() < dt * k.v * 0.9) this.look.wet > 0.5 ? this.fx.emit('water', 2, k.pos, { vel: k.fwd.clone().multiplyScalar(k.v * 0.45), spread: 2, up: 1.1, size: [0.02, 0.01], life: 0.35, color: [0xeaf6ff], alpha: 0.6, jitter: 0.2 }) : this.fx.emit('dust', 1, k.pos, { vel: k.fwd.clone().multiplyScalar(k.v * 0.3), spread: 0.5, up: 0.3, size: [0.05, 0.36], life: 0.5, color: [0xd8cbb8], alpha: 0.09 });
   }
   private sync(dt: number) {
     crowdTime.value = U.time.value; this.poseOf(this.player, this.rig, this.pose, this.q4, dt); for (const n of this.npc) this.poseOf(n.k, n.rig, n.pose, n.q, dt);
-    const d = this.light.shadow.camera.right, f = this.phase === 'attract' ? V(-2, 0, 0) : this.player.pos.clone().add(V(-Math.sin(this.yaw) * -d * 0.35, 0, -Math.cos(this.yaw) * d * 0.35)); f.x = clamp(f.x, -26, 26); f.z = clamp(f.z, -16, 16); const tx = (d * 2) / this.qual.shadow, rt = V().crossVectors(Y, this.sun).normalize(), up = V().crossVectors(this.sun, rt), A = Math.round(f.dot(rt) / tx) * tx, B = Math.round(f.dot(up) / tx) * tx, C = f.dot(this.sun); f.set(0, 0, 0).addScaledVector(rt, A).addScaledVector(up, B).addScaledVector(this.sun, C); this.light.target.position.copy(f); this.light.position.copy(f).addScaledVector(this.sun, 130); this.light.target.updateMatrixWorld();
+    this.focus = this.phase === 'done' ? this.player.pos.clone().add(V(0, 1, 0)) : null;
     this.fx.update(dt); this.leaves.update(this.camera.position, 0); this.env.update(this.camera.position); if (this.rain) this.rain.update(this.camera.position, V(this.player.vel.x, 0, this.player.vel.z).multiplyScalar(0.3)); for (const n of this.npc) n.rig.detail(n.k.pos.distanceTo(this.camera.position) < 16); this.hurt = damp(this.hurt, 0, 1.8, dt);
   }
   private cam(dt: number, snap = false) {
@@ -86,6 +90,7 @@ export class ParkMode implements Mode {
     if (this.phase !== 'attract') { const g = this.world.cast(this.cp.clone().add(V(0, 1.4, 0)), V(0, -1, 0), 1.8); if (g && g.n.y > 0.2) this.cp.y = Math.max(this.cp.y, g.point.y + 0.4); }
     this.shake = damp(this.shake, 0, 6, dt); const s = this.shake * 0.09; C.position.copy(this.cp).add(V(Math.sin(t * 47) * s, Math.sin(t * 59) * s, 0)); C.up.copy(Y); C.lookAt(this.aim); if (this.phase === 'play') C.rotateZ(clamp(-p.steer * Math.min(p.speed, 9) * 0.0065, -0.06, 0.06)); C.fov = this.fov; C.updateProjectionMatrix(); C.updateMatrixWorld(); this.blur = damp(this.blur, this.phase === 'play' ? smooth(8, 15, p.speed) * 0.55 : 0, 5, dt); this.wasV = p.v; void this.wasV;
   }
-  pre(r: T.WebGLRenderer) { if (!this.mirror) return; this.mirror.height = this.qual.mirror * 0.9; this.mirror.render(r, this.scene, this.camera, V(0, 0.004, 0), Y); WET.uRefOn.value = this.mirror.on.value; }
-  dispose() { this.mirror?.dispose(); this.sky?.dispose(); this.scene.environment = null; disposeScene(this.scene); }
+  pre(r: T.WebGLRenderer, dt: number) {
+    if (this.rip) { const p = this.player; [p, ...this.npc.map((n) => n.k)].forEach((k, i) => this.rip!.wake(i, k.pos.x, k.pos.z, k.mode === 'ground' && k.pos.y < 0.03 ? clamp(k.v / 26, 0, 0.35) : 0)); this.rip.update(r, dt, p.pos.x + Math.sin(this.yaw) * 4, p.pos.z - Math.cos(this.yaw) * 4, U.time.value); } if (!this.mirror) return; this.mirror.height = this.qual.mirror; this.mirror.render(r, this.scene, this.camera, V(0, 0.004, 0), Y); WET.uRefOn.value = this.mirror.on.value; }
+  dispose() { this.mirror?.dispose(); this.rip?.dispose(); this.sky?.dispose(); this.scene.environment = null; disposeScene(this.scene); }
 }

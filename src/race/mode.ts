@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { Assets, U, WET, setFogSun } from '../core/assets';
+import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
+import { Ripples } from '../core/ripples';
 import { Mirror } from '../core/mirror';
 import { RACE, type Look, type Season } from '../core/weather';
 import { PuddleMap } from './wet';
@@ -11,34 +13,38 @@ import type { Sound } from '../core/audio';
 import { makeSky } from '../core/sky';
 import { Burst, FallingLeaves, Rain } from '../core/particles';
 import { CarModel } from '../world/cars';
-import { CHARS, SkaterRig, restPose, type CharId, type Pose } from '../skater/rig';
+import { CHARS, SkaterRig, restPose, type Pose } from '../skater/rig';
+import type { Outfit } from '../skater/wardrobe';
 import { Batch, xf } from '../core/geo';
-import { RaceSim, type Ev, type SkInput, type Skater } from './sim';
+import { RaceSim, type Ev, type SkInput, type Skater, type Tune } from './sim';
+import type { RoomClient } from './net';
 import { buildRace, onTrack, type RaceScene } from './scenery';
 import * as K from './track';
 
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
-export type RacePhase = 'attract' | 'intro' | 'count' | 'race' | 'done';
+export interface Online { room: RoomClient; /** room slot of each rider, the local player first */ slots: number[] }
+export type RacePhase = 'attract' | 'dress' | 'wait' | 'intro' | 'count' | 'race' | 'done';
 
 export class RaceMode implements Mode {
   scene = new T.Scene(); camera = new T.PerspectiveCamera(60, 1, 0.12, 6000); blur = 0; hurt = 0; look!: Look; sun!: T.Vector3; shafts = 0; glow: [number, number, number] = [1, 1, 1]; grade!: Look['grade']; season!: Season;
   sim: RaceSim; phase: RacePhase = 'attract'; phaseT = 0; private rigs: SkaterRig[] = []; private poses: Pose[] = []; private cars: CarModel[] = []; private env!: RaceScene;
-  light = new T.DirectionalLight(0xffffff, 4); private mirror?: Mirror; private pud!: PuddleMap; private rain?: Rain; private wetU = { value: 0 }; private vel = V(); private wasIn: boolean[] = []; private leaves!: FallingLeaves; fx!: Burst; private coin!: T.InstancedMesh; private sky?: { dome: T.Mesh; dispose(): void };
+  light = new SunLight(0xffffff, 4); private rip?: Ripples; focus: T.Vector3 | null = null; private mirror?: Mirror; private pud!: PuddleMap; private rain?: Rain; private wetU = { value: 0 }; private vel = V(); private wasIn: boolean[] = []; private leaves!: FallingLeaves; fx!: Burst; private coin!: T.InstancedMesh; private sky?: { dome: T.Mesh; dispose(): void };
   private cp = V(0, 3, 6); private aim = V(); private shake = 0; private roll = 0; private yawOff = 0; private fov = 60; private yv: number[] = []; private combo = 0; private comboT = 0; private count = 4; onEvent?: (e: Ev | { t: 'count'; n: number } | { t: 'done' }) => void;
-  private constructor(private a: Assets, private q: Quality, private snd: Sound, public chars: CharId[], difficulty: number) { this.sim = new RaceSim(chars.map((c) => CHARS.find((x) => x.id === c)!.name), difficulty); }
+  private constructor(private a: Assets, private q: Quality, private snd: Sound, public crew: Outfit[], public names: string[], difficulty: number, private tune: Tune, public online?: Online) { this.sim = this.fresh(difficulty); }
+  private fresh(d: number) { return new RaceSim(this.names, d, 7, { tune: this.tune, grid: this.online?.slots }); }
 
-  static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, chars: CharId[], difficulty: number, season: Season, tick: (t: string) => Promise<void>) {
-    const m = new RaceMode(a, q, snd, chars, difficulty), s = m.scene, l = (m.look = RACE[season]); m.season = season; m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts; m.glow = l.glow;
+  static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, crew: Outfit[], names: string[], difficulty: number, tune: Tune, online: Online | undefined, season: Season, tick: (t: string) => Promise<void>) {
+    const m = new RaceMode(a, q, snd, crew, names, difficulty, tune, online), s = m.scene, l = (m.look = RACE[season]); m.season = season; m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts; m.glow = l.glow;
     setFogSun(l.sun, l.rain ? [1, 1, 1] : season === 'autumn' ? [1.28, 1.08, 0.88] : [1.12, 1.08, 1.0], [l.mist * 0.5, 4, 0.035]); U.sunDir.value.copy(l.sun); U.sunColor.value.setRGB(...l.glow); U.wind.value = season === 'autumn' ? 1.15 : l.rain ? 1.6 : 1;
     s.fog = new T.FogExp2(new T.Color(...l.fog), l.fogD); m.camera.far = q.far;
     await tick(l.rain ? 'Gathering the clouds' : 'Raising the sun'); const map = a.tex(`sky/${l.sky}.webp`, true); await a.ready(map); m.sky = makeSky(r, s, a, l, map);
     const hemi = new T.HemisphereLight(l.hemi[0], l.hemi[1], l.hemi[2]); s.add(hemi); hemi.layers.enable(1);
-    m.pud = new PuddleMap(l.puddles); m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.tPud.value = m.pud.tex; WET.uRefOn.value = 0; if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map;
-    const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); const d = q.shadowDist; Object.assign(k.shadow.camera, { left: -d, right: d, top: d, bottom: -d, near: 1, far: 320 }); k.shadow.bias = -0.00035; k.shadow.normalBias = 0.045; k.shadow.radius = 2.4; s.add(k, k.target);
-    await tick('Paving the road'); m.env = buildRace(s, a, q, m.sim, () => m.sim.time, l);
-    await tick('Shaking the trees'); m.leaves = new FallingLeaves(Math.round(q.leaves * l.falling), l.leaves, m.env.leafT, new T.Color(...l.ambLeaf)); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); } s.add(m.leaves.mesh); m.fx = new Burst(q.tier === 'low' ? 200 : l.puddles ? 620 : 340, new T.Color(...l.glow).lerp(new T.Color(1, 1, 1), 0.3)); s.add(m.fx.mesh);
+    m.pud = new PuddleMap(l.puddles); m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.tPud.value = m.pud.tex; WET.uRefOn.value = 0; if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 22, l.rain); U.cloud.value = l.cloud;
+    const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); k.position.copy(l.sun); k.shadow.camera.near = 0.5; k.shadow.camera.far = q.shadowDist; k.shadow.bias = -0.0004; k.shadow.normalBias = 0.05; k.shadow.radius = 1.6; s.add(k);
+    await tick('Paving the road'); m.env = buildRace(s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles));
+    await tick('Shaking the trees'); m.leaves = new FallingLeaves(Math.round(q.leaves * l.falling), l.leaves, m.env.leafT, new T.Color(...l.ambLeaf)); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); } s.add(m.leaves.mesh); m.fx = new Burst(q.tier === 'lite' ? 200 : l.puddles ? 620 : 340, new T.Color(...l.glow).lerp(new T.Color(1, 1, 1), 0.3)); s.add(m.fx.mesh);
     m.cars = m.sim.cars.map((c) => { const x = new CarModel(c.kind, c.color, m.env.blob); s.add(x.g); x.g.traverse((o) => { if ((o as T.Mesh).material !== m.env.blob) o.layers.enable(1); }); return x; });
-    m.makeCoins(); await tick('Calling the crew'); m.rigs = await Promise.all(chars.map((c) => SkaterRig.load(a, c, m.wetU))); m.rigs.forEach((g) => { g.layer(1); s.add(g.root); m.poses.push(restPose()); m.yv.push(0); });
+    m.makeCoins(); await tick('Calling the crew'); m.rigs = await Promise.all(crew.map((c) => SkaterRig.load(a, c, m.wetU))); m.rigs.forEach((g) => { g.layer(1); s.add(g.root); m.poses.push(restPose()); m.yv.push(0); });
     for (let i = 0; i < 2; i++) m.sync(0.016); m.cam(1, true); return m;
   }
   private makeCoins() {
@@ -48,17 +54,30 @@ export class RaceMode implements Mode {
     this.coin = new T.InstancedMesh(g, new T.MeshStandardMaterial({ color: 0xffb52a, metalness: 1, roughness: 0.2, emissive: 0xff8a10, emissiveIntensity: 0.55, envMapIntensity: 1.9 }), 90); this.coin.castShadow = true; this.coin.frustumCulled = false; this.coin.instanceMatrix.setUsage(T.DynamicDrawUsage); this.scene.add(this.coin);
   }
   /** Fresh race on the already-built world. Obstacles are deterministic for the seed, so their meshes are reused. */
-  restart(difficulty = this.sim.difficulty) { this.phase = 'intro'; const obs = this.sim.obs; this.sim = new RaceSim(this.sim.sk.map((k) => k.name), difficulty); this.sim.obs = obs; this.env.reset(); this.hurt = this.shake = this.combo = 0; this.poses.forEach((p) => Object.assign(p, restPose())); this.sync(0.016); this.cam(1, true); }
-  start() { this.phase = 'intro'; this.phaseT = 0; this.count = 4; }
+  restart(difficulty = this.sim.difficulty) { this.phase = 'intro'; const obs = this.sim.obs; this.sim = this.fresh(difficulty); this.sim.obs = obs; this.env.reset(); this.hurt = this.shake = this.combo = 0; this.poses.forEach((p) => Object.assign(p, restPose())); this.sync(0.016); this.cam(1, true); }
+  start() { this.phase = this.online ? 'wait' : 'intro'; this.phaseT = 0; this.count = 4; }
+  /** Reuse this world for another online round when nothing about it changed. */
+  rejoin(o: Online, names: string[]) { this.online = o; this.names = names; this.startAt = 0; this.restart(0); this.start(); }
+  sameTune(t: Tune) { return JSON.stringify(t) === JSON.stringify(this.tune); }
+  /** apply a changed rider name to the grid */ settle() { this.sim.sk.forEach((k, i) => (k.name = this.names[i])); }
+  private startAt = 0; go(at: number) { this.startAt = at; }
+  private token = 0;
+  /** Swap the local rider's outfit on the spot (wardrobe). */
+  async dress(fit: Outfit) { const t = ++this.token, rig = await SkaterRig.load(this.a, fit, this.wetU); if (t !== this.token || !this.rigs[0]) return; const old = this.rigs[0].root; rig.layer(1); rig.root.position.copy(old.position); rig.root.quaternion.copy(old.quaternion); this.scene.remove(old); this.scene.add(rig.root); this.rigs[0] = rig; this.crew[0] = fit; this.sync(0.2); }
+  spin = 0.35;
   get place() { return this.sim.place(0); }
 
   update(dt: number, input: Input) {
     this.phaseT += dt; const n = input.now, sim = this.sim, p = sim.player; let inp: SkInput = { steer: 0, push: false, brake: false, jump: false, slide: false, trick: false };
-    if (this.phase === 'intro' && this.phaseT > 2.6) { this.phase = 'count'; this.phaseT = 0; }
+    if (this.online) { // the room's clock drives the start, so everyone leaves the line together
+      const o = this.online.room, t = this.startAt ? (o.now() - this.startAt) / 1000 : -99; if (this.phase === 'wait' && t > -4.2) { this.phase = 'intro'; this.phaseT = Math.max(0, t + 4.2) + 0.9; } if (this.phase === 'intro' && t > -2.55) { this.phase = 'count'; } if (this.phase === 'count') this.phaseT = t + 2.55; if (sim.started) sim.time = Math.max(sim.time, t);
+      this.online.slots.forEach((slot, i) => { if (!i) return; const k = sim.sk[i], m = o.room?.members.find((x) => x.slot === slot); if (sim.started) o.tracks.get(slot)?.apply(k, sim.time * 1000); if (m?.time != null && !k.finish) k.finish = m.time / 1000; });
+    } else if (this.phase === 'intro' && this.phaseT > 2.6) { this.phase = 'count'; this.phaseT = 0; }
     if (this.phase === 'count') { const c = 3 - Math.floor(this.phaseT / 0.85); if (c !== this.count) { this.count = c; this.onEvent?.({ t: 'count', n: c }); this.snd.beep(c <= 0); if (c <= 0) { this.phase = 'race'; this.phaseT = 0; sim.started = true; } } }
     if (this.phase === 'race' || this.phase === 'done') inp = { steer: n.steer, push: n.push, brake: n.brake, jump: input.pressed.has('jump') && p.state === 'ride', slide: n.slide, trick: input.pressed.has('flip') || input.pressed.has('shuv') || input.pressed.has('grab') || (input.pressed.has('jump') && p.state === 'air') };
     const sub = Math.max(1, Math.ceil(dt / 0.0168)); // fixed-ish physics step so slow frames never tunnel through obstacles
     for (let i = 0; i < sub; i++) { sim.step(dt / sub, i ? { ...inp, jump: false, trick: false } : inp); this.events(); }
+    if (this.online && sim.started) this.online.room.share(sim);
     this.sync(dt); this.cam(dt); this.snd.layers(p.v, p.state === 'ride', false, p.slide > 0, this.look.rain, p.state === 'ride' ? this.pud.at(p.s, p.x) * Math.min(1, this.look.puddles) : 0);
     if (p.finish && this.phase === 'race') { this.phase = 'done'; this.phaseT = 0; } if (this.phase === 'done' && this.phaseT > 2.6 && this.phaseT - dt <= 2.6) this.onEvent?.({ t: 'done' });
   }
@@ -86,8 +105,9 @@ export class RaceMode implements Mode {
       Object.assign(po, { speed: k.v, steer: k.steer, lean: clamp(k.steer * 0.7 + cv * k.v * k.v * 0.05, -1, 1) * (k.state === 'air' ? 0.4 : 1), crouch: k.state === 'air' ? 0.72 : k.crouch, pushT: k.pushT, air: k.state === 'air', airT: k.airT, vy: k.vh, flipT: k.trick, slide: k.slide > 0 ? Math.sign(k.steer) * -0.85 : 0, bailT: k.state === 'bail' ? k.bailT : -1, cheer: k.finish && sim.time - k.finish > 0.8 ? 1 : 0 });
       if (this.phase === 'attract' && i) K.place([0, 26.4, 28.2, 25][i], [0, 0.1, -1.9, -4.6][i], 0.035, rig.root.position); // framed clear of the menu
       if (k.state === 'ride' && !sim.started) { po.pushT = -1; po.crouch = 0.12 + 0.05 * Math.sin(t * 1.6 + i); }
-      rig.update(dt, po); rig.root.visible = Math.abs(k.s - sim.player.s) < 260; if (k.state !== 'bail' && k.safe > 0 && k.id === 0) rig.root.visible = Math.sin(t * 26) > -0.55;
-      { const g = Math.abs(k.s - sim.player.s), hi = this.q.tier === 'high' || this.q.tier === 'ultra'; rig.detail(i === 0 || g < (hi ? 26 : 11) || this.phase === 'attract', i === 0 || (hi && g < 14) || this.phase === 'attract'); }
+      rig.ground(k.state === 'bail' ? 9 : Math.max(0, k.h - sim.base(k.s, k.x)));
+      rig.update(dt, po); rig.root.visible = Math.abs(k.s - sim.player.s) < 260 && !(this.phase === 'dress' && i) && !(k.net && this.online?.room.room?.members.find((m) => m.slot === this.online!.slots[i])?.out); if (k.state !== 'bail' && k.safe > 0 && k.id === 0) rig.root.visible = Math.sin(t * 26) > -0.55;
+      { const g = Math.abs(k.s - sim.player.s), hi = this.q.tier === 'high' || this.q.tier === 'ultra'; rig.detail(i === 0 || g < (hi ? 26 : 11) || this.phase === 'attract' || this.phase === 'wait', i === 0 || (hi && g < 14) || this.phase === 'attract'); }
       const f = V(Math.sin(h), 0, -Math.cos(h)), side = V(Math.cos(h), 0, Math.sin(h)), base = rig.root.position, pool = k.state === 'ride' ? this.pud.at(k.s, k.x) * Math.min(1, this.look.puddles) : 0, wet = Math.max(pool, this.look.wet * 0.35), close = Math.abs(k.s - sim.player.s) < 45;
       if (close && k.v > 3 && k.state !== 'air' && wet > 0.12) { // fans of water thrown out from both trucks
         const n = pool * k.v * dt * (k.slide > 0 ? 40 : 24) + wet * k.v * dt * 2.4, c = Math.floor(n + Math.random()); for (let w = 0; w < Math.min(c, 20); w++) { const e2 = Math.random() < 0.5 ? -1 : 1, out = (1.2 + Math.random() * 3.4) * (0.45 + 0.55 * pool), at = base.clone().addScaledVector(f, Math.random() < 0.5 ? 0.24 : -0.26).addScaledVector(side, e2 * 0.09); at.y += 0.03; this.fx.emit('water', 1, at, { vel: f.clone().multiplyScalar(k.v * (0.28 + Math.random() * 0.4)).addScaledVector(side, e2 * out + (k.slide > 0 ? -Math.sign(k.steer) * 3.5 : 0)).add(V(0, 0.6 + Math.random() * 2.2 * (0.35 + 0.65 * pool), 0)), spread: 0.5, up: 0.4, size: [0.021, 0.013], life: 0.5, color: [0xeaf6ff, 0xcfe6f6, 0xffffff], alpha: 0.95, jitter: 0.06 }); }
@@ -98,15 +118,14 @@ export class RaceMode implements Mode {
     });
     sim.cars.forEach((c, i) => { const g = this.cars[i].g, near = Math.abs(c.s - sim.player.s) < 420 && c.s > -50 && c.s < K.LENGTH - 5; g.visible = near; if (!near) return; m.copy(onTrack(c.s, c.x, 0.03, c.dir > 0 ? 0 : Math.PI)); m.decompose(g.position, g.quaternion, g.scale); if (c.dir < 0) g.quaternion.setFromEuler(e.set(Math.atan(K.slope(c.s)), Math.PI - K.heading(c.s) + Math.PI, 0, 'YXZ')); this.cars[i].update(dt, c.v, c.brake, c.blink * c.dir, t + i); });
     let n = 0; const s0 = sim.player.s; for (const c of sim.coins) { if (n >= 90) break; if (c.s < s0 - 6 || c.s > s0 + 130 || c.got) continue; const p = K.place(c.s, c.x, c.h + Math.sin(t * 2.4 + c.s) * 0.06, V()), sc = 1.12 * smooth(130, 112, c.s - s0); m.compose(p, q.setFromAxisAngle(V(0, 1, 0), t * 2.8 + c.s * 0.25), V(sc, sc, sc)); this.coin.setMatrixAt(n++, m); } this.coin.count = n; this.coin.instanceMatrix.needsUpdate = true;
-    // sun + shadow frustum follow the player, snapped to shadow texels to stop shimmering
-    const f = K.place(s0 + this.q.shadowDist * 0.62, 0, 0, V()), tx = (this.q.shadowDist * 2) / this.q.shadow, rt = V().crossVectors(V(0, 1, 0), this.sun).normalize(), up = V().crossVectors(this.sun, rt), a = Math.round(f.dot(rt) / tx) * tx, b = Math.round(f.dot(up) / tx) * tx, c = f.dot(this.sun); f.set(0, 0, 0).addScaledVector(rt, a).addScaledVector(up, b).addScaledVector(this.sun, c);
-    this.light.target.position.copy(f); this.light.position.copy(f).addScaledVector(this.sun, 160); this.light.target.updateMatrixWorld();
-    this.env.update(dt, this.camera.position, s0); this.leaves.update(this.camera.position, K.roadY(s0) - 14); if (this.rain) { const h = K.heading(s0); this.vel.set(Math.sin(h), K.slope(s0), -Math.cos(h)).multiplyScalar(sim.player.v); this.rain.update(this.camera.position, this.vel); } { const h = K.heading(s0); this.fx.camVel.set(Math.sin(h), K.slope(s0), -Math.cos(h)).multiplyScalar(sim.player.v); } this.fx.update(dt); this.hurt = damp(this.hurt, 0, 1.8, dt); void lerp;
+    this.env.update(dt, this.camera.position, s0); this.focus = this.phase === 'attract' || this.phase === 'dress' || this.phase === 'wait' || (this.phase === 'done' && this.phaseT > 1) ? this.rigs[0]?.root.position.clone().add(V(0, 1, 0)) ?? null : null; this.leaves.update(this.camera.position, K.roadY(s0) - 14); if (this.rain) { const h = K.heading(s0); this.vel.set(Math.sin(h), K.slope(s0), -Math.cos(h)).multiplyScalar(sim.player.v); this.rain.update(this.camera.position, this.vel); } { const h = K.heading(s0); this.fx.camVel.set(Math.sin(h), K.slope(s0), -Math.cos(h)).multiplyScalar(sim.player.v); } this.fx.update(dt); this.hurt = damp(this.hurt, 0, 1.8, dt); void lerp;
   }
   private cam(dt: number, snap = false) {
     const p = this.sim.player, t = U.time.value, C = this.camera; let want: T.Vector3, look: T.Vector3, fov = 62, kPos = 9, blur = 0, rl = 0;
     const portrait = C.aspect < 0.8 ? 1 : 0;
     if (this.phase === 'attract') { const s = p.s + 1; want = K.place(s + 5.6, 5.2 + Math.sin(t * 0.13) * 1.1, 1.0 + Math.sin(t * 0.21) * 0.25, V()); look = K.place(s - 5.5, 2.5, 1.5, V()); if (portrait) look = K.place(s - 4, 1, 1.8, V()); fov = 46; kPos = 2; }
+    else if (this.phase === 'dress') { const a = this.spin, R = 3.5 + portrait * 1.6, q = this.rigs[0]?.root.position ?? K.place(p.s, p.x, 0, V()), h = K.heading(p.s) + a; want = q.clone().add(V(Math.sin(h) * R, 1.12, -Math.cos(h) * R)); look = q.clone().add(V(0, 0.92 - portrait * 0.35, 0)); const rt = V(-Math.cos(h), 0, -Math.sin(h)); if (!portrait) look.addScaledVector(rt, 0.62); fov = 34; kPos = 9; }
+    else if (this.phase === 'wait') { want = K.place(p.s + 4.6, p.x + 2.6 + Math.sin(t * 0.3) * 0.5, 1.25, V()); look = K.place(p.s, p.x, 0.95, V()); fov = 46; kPos = 3; }
     else if (this.phase === 'intro') { const k = smooth(0, 2.6, this.phaseT); want = K.place(lerp(p.s + 5.5, p.s - 5, k), lerp(6.2, p.x, k) + Math.sin(k * Math.PI) * 3, lerp(1.0, 2.35, k), V()); look = K.place(lerp(p.s, p.s + 8, k), lerp(1, p.x * 0.8, k), lerp(1.1, 1.2, k), V()); fov = lerp(44, 62, k); kPos = 14; }
     else {
       const v = p.v, fast = smooth(6, 24, v), back = lerp(3.15, 2.75, fast) + portrait * 1.5, hh = p.h; this.yawOff = damp(this.yawOff, clamp(-p.vx * 0.075, -0.75, 0.75), 3.2, dt);
@@ -122,13 +141,14 @@ export class RaceMode implements Mode {
     if (this.phase === 'race') for (const c of this.sim.cars) { const ds = p.s - 3 - c.s; if (Math.abs(ds) < c.hl + 0.9 && Math.abs(c.x - p.x) < c.hw + 0.7) this.cp.y = Math.max(this.cp.y, K.roadY(c.s) + c.h + 0.45); }
     this.shake = damp(this.shake, 0, 5, dt); const sh = this.shake * 0.11 + blur * 0.006; C.position.copy(this.cp).add(V(Math.sin(t * 47) * sh, Math.sin(t * 59 + 1) * sh, 0)); C.up.set(0, 1, 0); C.lookAt(this.aim); this.roll = damp(this.roll, rl, 5, dt); C.rotateZ(this.roll); C.fov = this.fov; C.updateProjectionMatrix(); C.updateMatrixWorld(); this.blur = damp(this.blur, blur, 6, dt);
   }
-  pre(r: T.WebGLRenderer) {
+  pre(r: T.WebGLRenderer, dt: number) {
+    if (this.rip) { const p = this.sim.player, C = K.place(p.s + 5, clamp(p.x, -5, 5), 0, V()); for (const k of this.sim.sk) { const q = this.rigs[k.id].root.position, pool = k.state === 'ride' && Math.abs(k.s - p.s) < 16 ? this.pud.at(k.s, k.x) : 0; this.rip.wake(k.id, q.x, q.z, pool > 0.2 ? pool * clamp(k.v / 30, 0.05, 0.32) : 0); } this.rip.update(r, dt, C.x, C.z, U.time.value); }
     const p = this.sim.player, at = K.place(p.s + 1.2, p.x, 0.036, V()), h = K.heading(p.s + 3), g = Math.atan(K.slope(p.s + 3)), n = V(-Math.sin(h) * Math.sin(g), Math.cos(g), Math.cos(h) * Math.sin(g)); WET.uWetN.value.copy(n);
     if (!this.mirror) return; let near = this.look.wet > 0.5; for (let s = p.s - 5; s < p.s + 70 && !near; s += 2.5) for (let t = -7; t <= 7; t += 1.75) if (this.pud.at(s, t) > 0.3) { near = true; break; }
-    this.mirror.height = this.q.mirror; if (near) { const back = this.env.near(p.s, this.q.tier === 'medium' ? 170 : 330); this.mirror.render(r, this.scene, this.camera, at, n); back(); } WET.uRefOn.value = near && this.mirror.on.value ? 1 : 0;
+    this.mirror.height = this.q.mirror; if (near) { const back = this.env.near(p.s, this.q.tier === 'lite' ? 110 : this.q.tier === 'standard' ? 170 : 330); this.mirror.render(r, this.scene, this.camera, at, n); back(); } WET.uRefOn.value = near && this.mirror.on.value ? 1 : 0;
   }
   /** debug / screenshots */ jump(s: number) { this.sim.player.s = s; this.sim.sk.forEach((k, i) => { if (i) k.s = s + 5 + i * 5; }); this.cam(1, true); }
-  dispose() { this.mirror?.dispose(); this.pud.tex.dispose(); this.sky?.dispose(); this.scene.environment = null; disposeScene(this.scene); }
+  dispose() { this.mirror?.dispose(); this.rip?.dispose(); this.pud.tex.dispose(); this.sky?.dispose(); this.scene.environment = null; disposeScene(this.scene); }
 }
 export function disposeScene(s: T.Scene) { const seen = new Set<any>(); s.traverse((o: any) => { if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); } for (const m of [].concat(o.material ?? []) as any[]) if (!seen.has(m)) { seen.add(m); for (const v of Object.values(m)) if ((v as any)?.isTexture) (v as any).dispose(); m.dispose(); } if (o.isInstancedMesh) o.dispose(); if (o.shadow?.map) o.shadow.map.dispose(); }); s.clear(); }
 export { xf };

@@ -5,5 +5,5 @@
     "strict": true, "noUnusedLocals": false, "skipLibCheck": true,
     "noEmit": true, "allowImportingTsExtensions": true
   },
-  "include": ["src", "worker", "tests"]
+  "include": ["src", "shared", "tests"]
 }

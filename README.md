@@ -1,7 +1,7 @@
 # Emberline Skate
 
-3D skateboarding in the browser: a downhill street race and a freestyle stadium.
-Three.js + TypeScript + Vite, served by a Cloudflare Worker, leaderboard on Neon Postgres.
+3D skateboarding in the browser: a downhill street race (solo or 2 to 4 players online) and a freestyle stadium.
+Three.js + TypeScript + Vite, served by a Cloudflare Worker. Rooms run on Durable Objects; scores, settings and outfits live in Neon Postgres.
 
 | Command | What it does |
 |---|---|
@@ -17,8 +17,35 @@ Three.js + TypeScript + Vite, served by a Cloudflare Worker, leaderboard on Neon
 - `src/park` layout (one source for visuals, collision and grind lines), physics, scenery, mode controller
 - `src/skater` board, packed-character loader with anime shading and hair physics, IK-driven rig
 - `src/world` trees and grass, buildings, cars
-- `worker`, `db` leaderboard API and schema
+- `src/admin` admin portal, served at `/admin`
+- `src/ui` menu, wardrobe, lobby, HUD
+- `shared` room protocol and site settings, used by both the game and the Worker
+- `worker`, `db` public API, race rooms (`room.ts`), admin API (`admin.ts`), schema
 - `tools/charlab` offline workshop: builds the six riders (`roster.ts`) and ray-marches the sky panoramas
+
+## Graphics
+
+Standard, High and Ultra are fixed presets in `src/core/quality.ts`. Auto picks one from the device, then `src/core/governor.ts` turns single features down or up from measured frame times and remembers where it settled. Wet roads keep their planar mirror at every level.
+
+## Online races
+
+The host makes a room and shares `/?room=CODE`; opening that link joins it. `worker/room.ts` holds up to four players, relays positions and decides start and finish. Traffic is computed from the race clock, so every player sees the same cars without sending them. A dropped player reconnects to the same slot.
+
+## Wardrobe
+
+Six riders with four modelled outfits each (`src/skater/wardrobe.ts`). The admin portal can rename or hide them and add recoloured versions without a deploy. New garments come from `tools/charlab/roster.ts` (see below).
+
+## Admin portal
+
+`/admin` signs in with an email and password. Passwords are stored as bcrypt hashes of a peppered value. To create the account or reset its password, run
+
+    node --env-file=.env db/admin-link.mjs you@example.com https://your-site.workers.dev
+
+and open the printed one-time link within three days to choose a password.
+
+## Deploying to another Cloudflare account
+
+`npx wrangler login`, then `npm run build` and `npx wrangler deploy --secrets-file .dev.vars`. The site appears at `emberline.<account subdomain>.workers.dev`. `.dev.vars` needs `DATABASE_URL`, `PANEL_DATABASE_URL` and `ADMIN_PEPPER`.
 
 ## Seasons
 
@@ -28,6 +55,6 @@ Three.js + TypeScript + Vite, served by a Cloudflare Worker, leaderboard on Neon
 
 Run `npm run assets` once to fetch the source avatars, then `npm run dev` and open `/tools/charlab/`. In the console, `await run()` returns the packed riders; save that JSON and run `node tools/charlab/save.mjs file.json`. `/tools/charlab/view.html` previews them with the in-game shader.
 
-Secrets live in `.env` (database owner) and `.dev.vars` (limited `skate_app` role). Both are git-ignored.
+Secrets live in `.env` (database owner) and `.dev.vars` (limited `skate_app` and `skate_admin` roles). Both are git-ignored.
 
 Art: textures from Poly Haven (CC0). Riders start from VRoid sample avatars released under CC0; their outfits, colours and shoes are made in `tools/charlab`. Everything else is generated in code.

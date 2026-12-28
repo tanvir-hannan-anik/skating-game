@@ -41,7 +41,7 @@ Six riders with four modelled outfits each (`src/skater/wardrobe.ts`). The admin
 
     node --env-file=.env db/admin-link.mjs you@example.com https://your-site.workers.dev
 
-and open the printed one-time link within three days to choose a password.
+(add `--open` to open it in your browser on Windows) and open the printed one-time link within three days to choose a password.
 
 ## Deploying to another Cloudflare account
 

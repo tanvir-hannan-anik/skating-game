@@ -11,7 +11,8 @@
     "assets": "node tools/fetch-assets.mjs",
     "db:migrate": "node db/migrate.mjs",
     "preview": "vite build && wrangler dev",
-    "cf:login": "wrangler auth create skate",
+    "cf:signup": "node tools/cf-login.mjs --signup",
+    "cf:login": "node tools/cf-login.mjs",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {

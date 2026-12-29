@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_SONGS, MUSIC, TRACKS, audioType, cleanMusic, playlist, songUrl } from '../shared/music';
+import { MAX_SONGS, MUSIC, THEME, TRACKS, audioType, cleanMusic, playlist, songUrl } from '../shared/music';
 import { cleanSettings } from '../shared/settings';
 import { cell } from '../src/city/grid';
 import { CitySim, IDLE, carPos } from '../src/city/sim';
 import { LINES, dreAt } from '../src/city/film';
 describe('songs', () => {
   const own = { id: 'uabcdefghi1', title: 'Amar gaan', artist: 'Me' };
-  it('ships every song on the list, with its licence and credit', () => { const credits = Object.values(import.meta.glob('../public/licences.txt', { query: '?raw', import: 'default', eager: true }))[0] as string, files = Object.keys(import.meta.glob('../public/assets/music/*.mp3')); for (const t of TRACKS) { expect(files).toContain(`../public${songUrl(t.id)}`); expect(credits).toContain(t.title); expect(credits).toContain(t.artist); expect(['CC0', 'CC BY 4.0']).toContain(t.licence); } });
+  it('ships every song on the list, with its licence and credit', () => { const credits = Object.values(import.meta.glob('../public/licences.txt', { query: '?raw', import: 'default', eager: true }))[0] as string, files = Object.keys(import.meta.glob('../public/assets/music/*.mp3')); for (const t of [THEME, ...TRACKS]) { expect(files).toContain(`../public${songUrl(t.id)}`); expect(credits).toContain(t.title); expect(credits).toContain(t.artist); expect(['CC0', 'CC BY 4.0']).toContain(t.licence); } });
   it('is on until the admin says otherwise, also for settings saved before there was music', () => expect(cleanSettings({ city: true }).music).toEqual(MUSIC));
   it('keeps only sound entries', () => { const m = cleanMusic({ on: true, radio: 0, off: ['bubbles', 'nope'], own: [own, own, { id: '../x', title: 'a' }, { id: 'uabcdefghi2', title: '  ' }, null] }); expect(m.off).toEqual(['bubbles']); expect(m.own).toEqual([own]); expect(cleanMusic({ own: Array.from({ length: 50 }, (_, i) => ({ id: `u${String(i).padStart(10, '0')}`, title: 'x' })) }).own.length).toBe(MAX_SONGS); });
-  it('gives players the whole list, or only calm music when the list is off, or nothing', () => { expect(playlist({ ...MUSIC, own: [own] })[0]).toEqual(own); expect(playlist({ ...MUSIC, own: [own] }).length).toBe(TRACKS.length + 1); const calm = playlist({ ...MUSIC, radio: false, own: [own] }); expect(calm.length).toBeGreaterThan(3); expect(calm.every((s) => TRACKS.find((t) => t.id === s.id)?.kind === 'calm')).toBe(true); expect(playlist({ ...MUSIC, on: false })).toEqual([]); });
+  it('offers the whole list, or nothing when the list or all music is off; the theme is never on it', () => { expect(playlist({ ...MUSIC, own: [own] })[0]).toEqual(own); expect(playlist({ ...MUSIC, own: [own] }).length).toBe(TRACKS.length + 1); expect(playlist({ ...MUSIC, radio: false, own: [own] })).toEqual([]); expect(playlist(MUSIC)).not.toContain(THEME); expect(playlist({ ...MUSIC, on: false })).toEqual([]); });
   it('knows real audio files from others', () => { const b = (s: string) => new Uint8Array([...s].map((c) => c.charCodeAt(0))); expect(audioType(b('ID3aaaaaaaaaaa'))).toBe('audio/mpeg'); expect(audioType(new Uint8Array([0xff, 0xfb, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe('audio/mpeg'); expect(audioType(b('OggSaaaaaaaaa'))).toBe('audio/ogg'); expect(audioType(b('\0\0\0\x20ftypM4A '))).toBe('audio/mp4'); expect(audioType(b('<!doctype html'))).toBeNull(); });
 });
 describe('the opening', () => {

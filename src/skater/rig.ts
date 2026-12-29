@@ -61,7 +61,7 @@ export class SkaterRig {
     const add = (g: T.BufferGeometry, m: T.Material, order = 0) => { const o = new T.SkinnedMesh(g, m); o.bind(sk, new T.Matrix4()); o.frustumCulled = false; o.castShadow = order === 0; o.receiveShadow = order === 0; o.renderOrder = order; o.userData.cannotReceiveAO = true; model.add(o); return o; };
     const body = animeMaterial(map, rig.gust, wet, adj); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, adj, true), 2)); rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust), 1));
     c.bones.forEach((b, i) => { if (!b.name.startsWith('hair')) rig.b[b.name] = { bone: bones[i], par: b.parent >= 0 ? c.bones[b.parent].name : '', P0: b.pos.clone(), L: bones[i].position.clone(), R: new T.Quaternion(), P: b.pos.clone() }; });
-    rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.wet = wet; adj.avg.value.copy(measure(fit.model, c.geo, map)); rig.apply(fit); rig.update(0.016, restPose()); return rig;
+    rig.measureBody(c.geo, c.bones); rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.wet = wet; adj.avg.value.copy(measure(fit.model, c.geo, map)); rig.apply(fit); rig.update(0.016, restPose()); return rig;
   }
   /** A street character: same skeleton and moves, its own model and material, no wardrobe. */
   static async person(a: Assets, id: string, make: (map: T.Texture, gust: { value: number }) => T.Material, deck: number): Promise<SkaterRig> {
@@ -91,6 +91,21 @@ export class SkaterRig {
     this.set(a, basis(mid.clone().sub(A), pr, q).multiply(this.bind[a]).clone()); this.set(b, basis(e.sub(mid), pr, q).multiply(this.bind[b]).clone()); this.fk(end);
   }
 
+  /** The solid parts of the body, one egg per bone, measured from the model itself, clothes included. */
+  private eggs: { n: string; c: T.Vector3; r: T.Vector3 }[] = [];
+  private measureBody(g: T.BufferGeometry, bones: { name: string; pos: T.Vector3 }[]) {
+    const p = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight; if (!si || !sw) return; for (const n of ['hips', 'spine', 'chest', 'upperChest', 'head', 'L_thigh', 'R_thigh']) {
+      const k = bones.findIndex((b) => b.name === n); if (k < 0) continue; const o = bones[k].pos, a: [number[], number[], number[]] = [[], [], []]; for (let i = 0; i < p.count; i++) { let w = 0; for (let j = 0; j < 4; j++) if (si.getComponent(i, j) === k) w += sw.getComponent(i, j); if (w > 0.5) { a[0].push(p.getX(i) - o.x); a[1].push(p.getY(i) - o.y); a[2].push(p.getZ(i) - o.z); } }
+      if (a[0].length < 12) continue; const lo: number[] = [], hi: number[] = []; for (const l of a) { l.sort((x, y) => x - y); lo.push(l[Math.floor(l.length * 0.04)]); hi.push(l[Math.floor(l.length * 0.96)]); } this.eggs.push({ n, c: V((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2), r: V((hi[0] - lo[0]) / 2, ((hi[1] - lo[1]) / 2) * 1.25, (hi[2] - lo[2]) / 2) });
+    }
+  }
+  /** Step that takes a point of an arm out of the body; zero when it is clear. */
+  private outOf(p: T.Vector3, rad: number) { const out = V(); for (const e of this.eggs) { const b = this.b[e.n], q = p.clone().add(out).sub(b.P).applyQuaternion(b.R.clone().invert()).sub(e.c), r = e.r.clone().addScalar(rad), d = V(q.x / r.x, q.y / r.y, q.z / r.z); let l = d.length(); if (l >= 1) continue; if (l < 0.25) { q.z = r.z * 0.25; l = 0.25; } const s = V(q.x * (1 / l - 1), e.n === 'head' ? q.y * (1 / l - 1) : 0, q.z * (1 / l - 1)); out.add(s.applyQuaternion(b.R)); } return out; }
+  /** Bend an arm around the body instead of through it. Returns how deep it still is, for tests. */
+  private around(side: 'L' | 'R') {
+    const S = this.b[`${side}_arm`], E = this.b[`${side}_fore`], H = this.b[`${side}_hand`]; let deep = 0; for (let n = 0; n < 6; n++) { const tip = H.P.clone().sub(E.P).setLength(0.1).add(H.P), hp = V(), ep = V(); for (const [q, r] of [[H.P, 0.045], [tip, 0.03], [H.P.clone().lerp(E.P, 0.35), 0.045]] as const) { const d = this.outOf(q, r); if (d.lengthSq() > hp.lengthSq()) hp.copy(d); } for (const [q, r] of [[E.P, 0.05], [H.P.clone().lerp(E.P, 0.7), 0.05]] as const) { const d = this.outOf(q, r); if (d.lengthSq() > ep.lengthSq()) ep.copy(d); } deep = Math.max(hp.length(), ep.length()); if (deep < 0.004 || n === 5) break; const to = H.P.clone().addScaledVector(hp, 1.05).addScaledVector(ep, 0.35), pole = E.P.clone().addScaledVector(ep, 2.2).sub(S.P); this.limb(`${side}_arm`, `${side}_fore`, to, pole, `${side}_hand`); this.fk(`${side}_hand`); } return deep;
+  }
+  /** how far the arms are inside the body right now, before and after */ readonly armDepth = [0, 0];
   /** Where a joint is in the world after the last update. `off` is a step from it in the joint's own frame. */
   point(n: string, off?: T.Vector3) { const b = this.b[n], p = b.P.clone(); if (off) p.add(off.clone().applyQuaternion(b.R)); this.root.updateMatrixWorld(); return this.body.localToWorld(p); }
   /** Put a hand on a place in the world once everything else is posed, so that two people can really hold on to each other. */
@@ -211,6 +226,7 @@ export class SkaterRig {
     spr(this.hl, this.hvl, wl); spr(this.hr, this.hvr, wr);
     const pl = V(0.35, -0.7, -0.75).applyQuaternion(dChest), prr = V(-0.35, -0.7, -0.75).applyQuaternion(dChest); if (F?.elbow) { const e = F.elbow; pl.lerp(V(e[0], e[1], e[2]), fw); prr.lerp(V(-e[0], e[1], e[2]), fw); }
     this.limb('L_arm', 'L_fore', this.hl.clone().multiplyScalar(cm), pl, 'L_hand'); this.limb('R_arm', 'R_fore', this.hr.clone().multiplyScalar(cm), prr, 'R_hand');
+    if (pw > 0.02) this.armDepth[1] = Math.max(this.around('L'), this.around('R'));
     for (const h of ['L', 'R']) this.set(`${h}_hand`, this.b[`${h}_fore`].R.clone().multiply(rot(Zv, (h === 'L' ? 1 : -1) * (0.12 + 0.22 * a))));
     if (p.clip && p.clip.w > 0 && sample(p.clip.name, p.clip.t, this.take, p.clip.cycle)) {
       const c = p.clip, k = this.take, w = c.w, tall = this.b.hips.P0.y; if (c.legs !== false) { const to = V(k.hip.x * tall, tall * (1 + k.hip.y), k.hip.z * tall); hp.P.lerp(to, w); hp.bone.position.copy(hp.P); }

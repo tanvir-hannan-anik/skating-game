@@ -41,8 +41,8 @@ describe('jump and finish', () => {
 describe('race sim', () => {
   it('holds everyone on the line until the start', () => { const r = new RaceSim(['a', 'b', 'c', 'd']); for (let i = 0; i < 60; i++) r.step(1 / 60, go()); expect(r.player.s).toBeLessThan(K.START); });
   it('always leaves room to get past obstacles', () => {
-    for (const seed of SEEDS) { const r = new RaceSim(['a'], 1, seed);
-    for (let s = 100; s < K.FINISH; s += 1) { let free = 0; for (let x = -6.5; x <= 6.5; x += 0.5) if (!r.obs.some((o) => o.kind === 'barrier' && Math.abs(o.s - s) < 3 && Math.abs(o.x - x) < o.hw + 0.4)) free++; if (free <= 9) throw new Error(`blocked at ${s}, seed ${seed}`); }
+    for (const seed of SEEDS) { const r = new RaceSim(['a'], 1, seed), shut = r.obs.filter((o) => o.kind === 'barrier');
+    for (let s = 100; s < K.FINISH; s += 1) { let free = 0; for (let x = -6.5; x <= 6.5; x += 0.5) if (!shut.some((o) => Math.abs(o.s - s) < 3 && Math.abs(o.x - x) < o.hw + 0.4)) free++; if (free <= 9) throw new Error(`blocked at ${s}, seed ${seed}`); }
     expect(r.coins.length).toBeLessThanOrEqual(400); }
   });
   it('jump clears a barrier, riding into it does not', () => {

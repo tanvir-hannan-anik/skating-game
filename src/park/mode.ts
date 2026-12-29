@@ -58,6 +58,7 @@ export class ParkMode implements Mode {
     this.sync(dt); this.cam(dt); this.snd.layers(on ? p.speed : 0, p.mode === 'ground', p.mode === 'grind', false, this.look.rain, 0);
   }
   /** Next celebration move. */
+  /** 1 leaves space beside the dancer for the results, 0 puts them in the middle for a photo */ room = 1;
   nextMove() { if (this.phase !== 'done') return; this.move = ((this.move < 0 ? moveFor(1, 1, this.endT * 2) : this.move) + 1) % DANCES; this.snd.knock(); }
   private events(k: ParkSkater, me: boolean) {
     const s = this.snd, at = k.pos.clone(), dv = k.mode === 'ground' ? k.fwd.clone().multiplyScalar(k.v * 0.5) : k.vel.clone().multiplyScalar(0.4);
@@ -94,7 +95,7 @@ export class ParkMode implements Mode {
       if (this.phase === 'done') { if (this.endT < 0.7 || (p.v > 0.3 && this.endT < 6)) { // film from the first side with a clear view, starting with the face
           const f0 = Math.atan2(p.fwd.x, p.fwd.z) + (p.fakie ? Math.PI : 0), room = (o: number) => this.world.cast(mid, V(Math.sin(f0 + o), 0.08, Math.cos(f0 + o)).normalize(), 5)?.d ?? 5, tries = [0, 0.7, -0.7, 1.3, -1.3, 2.2, -2.2, Math.PI]; this.side = tries.find((o) => room(o) >= 5 && room(o + 0.45) > 4.4 && room(o - 0.45) > 4.4) ?? tries.reduce((b, o) => (room(o) > room(b) ? o : b), 0);
         }
-        const a = Math.atan2(p.fwd.x, p.fwd.z) + (p.fakie ? Math.PI : 0) + this.side + 0.45 * Math.sin(this.endT * 0.4), sh = smooth(3, 4.6, this.endT), sd = V(Math.cos(a), 0, -Math.sin(a)); want = p.pos.clone().add(V(Math.sin(a) * 4.5, 1.35, Math.cos(a) * 4.5)); look = p.pos.clone().add(V(0, 0.98 - tall * 0.95 * sh, 0)).addScaledVector(sd, (1 - tall) * 1.35 * sh); fov = 46; k = 3; }
+        const a = Math.atan2(p.fwd.x, p.fwd.z) + (p.fakie ? Math.PI : 0) + this.side + 0.45 * Math.sin(this.endT * 0.4), sh = smooth(3, 4.6, this.endT) * this.room, sd = V(Math.cos(a), 0, -Math.sin(a)); want = p.pos.clone().add(V(Math.sin(a) * 4.5, 1.35, Math.cos(a) * 4.5)); look = p.pos.clone().add(V(0, 0.98 - tall * 0.95 * sh, 0)).addScaledVector(sd, (1 - tall) * 1.35 * sh); fov = 46; k = 3; }
       const d = want.clone().sub(mid), L = d.length(), h = this.world.cast(mid, d.divideScalar(L), L + 0.3); if (h) { want.copy(mid).addScaledVector(d, Math.max(0.9, h.d - 0.35)); want.y += 0.25 * (1 - h.d / L); }
     }
     if (snap) { this.cp.copy(want); this.aim.copy(look); this.fov = fov; this.lag.copy(p.pos); } else { if (this.phase === 'play') { const mv = p.pos.clone().sub(this.lag); if (mv.length() > 3) mv.set(0, 0, 0); mv.y *= 0.35; this.cp.add(mv); this.aim.add(mv); } this.lag.copy(p.pos); this.cp.lerp(want, 1 - Math.exp(-k * dt)); this.aim.lerp(look, 1 - Math.exp(-(k + 3) * dt)); this.fov = damp(this.fov, fov, 4, dt); }

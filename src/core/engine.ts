@@ -42,15 +42,31 @@ export class Engine {
     const w = innerWidth, h = innerHeight; if (!w || !h) return; const full = Math.min(devicePixelRatio, this.q.dpr); this.r.setPixelRatio(Math.max(full * this.dials.scale, Math.min(full, isTouch() ? 1 : 0.7))); this.r.setSize(w, h, false);
     if (this.mode) { this.mode.camera.aspect = w / h; this.mode.camera.updateProjectionMatrix(); } this.post?.size(w, h);
   }
+  /**
+   * One frame drawn just for a photograph: `cut` is the part of the screen to show, in CSS pixels, drawn afresh at the picture's own size with finer shadows
+   * instead of being enlarged from the screen. Everything happens before the browser paints again, so nothing flickers.
+   */
+  photo(cut: { x: number; y: number; w: number; h: number }): HTMLCanvasElement {
+    const m = this.mode!, C = m.camera, r = this.r, gl = r.getContext(), touch = isTouch(), mem = (navigator as any).deviceMemory ?? 8, top = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE) as number, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number), W = Math.min(touch ? (mem <= 4 ? 1080 : 1440) : mem <= 4 ? 1440 : 2160, Math.floor(top * 0.8)), H = Math.round((W * cut.h) / cut.w), out = document.createElement('canvas'), s = m.light.shadow, was = s.mapSize.x, fine = Math.min(touch ? 2048 : 4096, top >> 1), blur = m.blur;
+    const shade = (n: number) => { if (s.mapSize.x === n) return; s.mapSize.setScalar(n); s.map?.dispose(); (s as { map: unknown }).map = null; };
+    try {
+      shade(Math.max(was, fine)); r.setPixelRatio(1); r.setSize(W, H, false); this.post!.size(W, H); C.setViewOffset(innerWidth, innerHeight, cut.x, cut.y, cut.w, cut.h); C.updateMatrixWorld(); m.blur = 0;
+      for (let i = 0; i < 2; i++) { this.tick = 0; this.draw(0); } // twice: reflections are drawn every other frame on some levels
+      out.width = W; out.height = H; out.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    } finally { m.blur = blur; C.clearViewOffset(); shade(was); this.resize(); this.tick = 0; this.draw(0); this.last = performance.now(); }
+    return out;
+  }
   start() { this.last = performance.now(); const f = (t: number) => { this.raf = requestAnimationFrame(f); const raw = (t - this.last) / 1000; this.last = t; this.frame(Math.min(raw, 0.05), raw); }; this.raf = requestAnimationFrame(f); }
   frame(dt: number, raw = dt) {
     const from = performance.now();
     if (raw > 0 && raw < 0.5) this.fps += (1 / raw - this.fps) * 0.05; this.onFrame?.(this.paused ? 0 : dt);
-    if (!this.mode || !this.post) return; if (!this.paused) U.time.value += dt;
-    this.post.set(this.mode.blur, this.mode.hurt); this.post.blurDepth(this.mode.focus ?? null); this.r.info.reset();
+    if (!this.mode || !this.post) return; if (!this.paused) U.time.value += dt; this.draw(dt);
+    if (this.gov && !this.paused && this.gov.tick(raw, (performance.now() - from) / 1000)) { this.gov.apply(this.q, this.dials); this.post.dials(this.dials.ao, this.dials.shafts); this.resize(); }
+  }
+  private draw(dt: number) {
+    if (!this.mode || !this.post) return; this.post.set(this.mode.blur, this.mode.hurt); this.post.blurDepth(this.mode.focus ?? null); this.r.info.reset();
     const every = this.q.shadowEvery; this.r.shadowMap.autoUpdate = every < 2; if (every > 1) this.r.shadowMap.needsUpdate = this.tick++ % every === 0;
     this.mode.scene.updateMatrixWorld(); // once per frame, shared by the mirror, shadow and main passes
     this.mode.pre?.(this.r, this.paused ? 0 : dt); this.post.render(dt);
-    if (this.gov && !this.paused && this.gov.tick(raw, (performance.now() - from) / 1000)) { this.gov.apply(this.q, this.dials); this.post.dials(this.dials.ao, this.dials.shafts); this.resize(); }
   }
 }

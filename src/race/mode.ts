@@ -80,6 +80,7 @@ export class RaceMode implements Mode {
   async dress(fit: Outfit) { const t = ++this.token, on = this.rigs[0]; if (on && on.fit.model === fit.model) { on.apply(fit); this.crew[0] = fit; return; } const rig = await SkaterRig.load(this.a, fit, this.wetU); if (t !== this.token || !this.rigs[0]) { rig.dispose(); return; } const last = this.rigs[0], old = last.root; rig.layer(1); rig.root.position.copy(old.position); rig.root.quaternion.copy(old.quaternion); this.scene.remove(old); last.dispose(); this.scene.add(rig.root); this.rigs[0] = rig; this.crew[0] = fit; this.sync(0.2); }
   spin = 0.35; /** wardrobe: look at the whole rider or down at the board */ low = false;
   /** Next celebration move for the local rider. */
+  /** 1 leaves space beside the dancer for the results, 0 puts them in the middle for a photo */ room = 1;
   nextMove() { if (this.phase !== 'done') return; const b = Math.max(0, this.sim.time - this.sim.player.finish) * 2; this.move = ((this.move < 0 ? moveFor(this.sim.place(0), this.sim.sk.length, b) : this.move) + 1) % DANCES; this.snd.knock(); }
   get place() { return this.sim.place(0); }
 
@@ -166,7 +167,7 @@ export class RaceMode implements Mode {
     else {
       const v = p.v, fast = smooth(6, 24, v), tr = this.rigs[0]?.trails ? 1 : 0, back = lerp(3.15, 2.75, fast) + portrait * 1.5 + tr * 0.95, hh = p.h; this.yawOff = damp(this.yawOff, clamp(-p.vx * 0.075, -0.75, 0.75), 3.2, dt);
       want = K.place(p.s - back, p.x + this.yawOff, lerp(1.62, 1.3, fast) + hh * 0.32 + portrait * 0.45 + tr * 0.3, V()); look = K.place(p.s + 9, p.x * 0.94 + p.vx * 0.3 + this.yawOff * 0.4, lerp(1.0, 1.12, fast) + hh * 0.62 - K.slope(p.s) * 2, V()); fov = lerp(60, 82, fast) + portrait * 8; blur = smooth(14, 28, v) * 0.6; rl = clamp(-p.vx * 0.021 - K.curvature(p.s) * v * v * 0.036 - (p.slide > 0 ? p.steer * 0.07 : 0), -0.3, 0.3); kPos = 13;
-      if (p.state === 'bail') { want.y += 0.9; blur = 0; } if (this.phase === 'done') { const k = smooth(0.2, 2.2, this.phaseT), a = 0.42 * Math.sin(0.4 + this.phaseT * 0.32), R = lerp(4.3, 4.9, portrait), sh = smooth(SHOW - 0.2, SHOW + 1.2, this.phaseT); // faces the dancer, then makes room for the results panel
+      if (p.state === 'bail') { want.y += 0.9; blur = 0; } if (this.phase === 'done') { const k = smooth(0.2, 2.2, this.phaseT), a = 0.42 * Math.sin(0.4 + this.phaseT * 0.32), R = lerp(4.3, 4.9, portrait), sh = smooth(SHOW - 0.2, SHOW + 1.2, this.phaseT) * this.room; // faces the dancer, then makes room for the results panel
         want.lerp(K.place(p.s + R * Math.cos(a), p.x + R * Math.sin(a), 1.35, V()), k); look.lerp(K.place(p.s, p.x + (portrait ? 0 : -1.35 * sh), 0.98 - (portrait ? 0.95 * sh : 0), V()), k); fov = lerp(fov, 46, k); blur *= 1 - k; rl *= 1 - k; }
     }
     if (snap) { this.cp.copy(want); this.aim.copy(look); this.fov = fov; } else {

@@ -8,7 +8,7 @@ export const STORE = 'ember-art', keyOf = ([p, , h]: File) => (p.startsWith('/js
 /** 0 is wanted soonest. 0 to 2 are the essentials, all that a metered connection gets. */
 export function rank(p: string, n: Now): number {
   if (p.startsWith('/js/')) return /(woff2|\.css|admin|preview)/.test(p) ? 3 : 0; if (p.startsWith('/assets/ui/')) return 1; const c = /^\/assets\/char\/([a-z]+)-([a-z]+)\./.exec(p);
-  if (p.startsWith('/assets/sky/')) return p.includes('coast-') === (n.road === 'coast') ? 0 : 2; if (c) return `${c[1]}-${c[2]}` === n.rider.model ? 0 : c[1] === n.rider.rider ? 2 : 4; return 3;
+  if (p.startsWith('/assets/sky/')) { const own = n.road === 'hill' ? !/\/(coast|mesa|riyadh)-/.test(p) : p.includes(`/${n.road}-`) || p.endsWith('/coast-rain.webp'); return own ? 0 : 2; } if (c) return `${c[1]}-${c[2]}` === n.rider.model ? 0 : c[1] === n.rider.rider ? 2 : 4; return 3;
 }
 export type Plan = { most: number; rank: number; lanes: number };
 /** How much to fetch on this connection. `null` means nothing. */

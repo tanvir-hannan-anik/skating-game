@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RaceSim, type SkInput } from '../src/race/sim';
 import * as K from '../src/race/track';
+import { coneFall } from '../src/race/tumble';
+import { ROAD_IDS, cleanRoad } from '../shared/settings';
 const idle: SkInput = { steer: 0, push: false, brake: false, jump: false, slide: false, trick: false };
 const go = (o: Partial<SkInput> = {}): SkInput => ({ ...idle, push: true, ...o });
 
-describe.each(['hill', 'coast'] as const)('track: %s', (road) => {
+describe.each(ROAD_IDS)('track: %s', (road) => {
   beforeAll(() => K.setRoad(road)); afterAll(() => K.setRoad('hill'));
   it('is continuous and never folds onto itself inside the paved strip', () => {
     for (let s = 0; s < K.LENGTH - 2; s += 1) {
@@ -77,10 +79,17 @@ describe('race sim', () => {
     for (let i = 0; i < 60 * 120; i++) { if (i % 20 === 0) inp = { steer: rnd() * 2 - 1, push: rnd() > 0.3, brake: rnd() > 0.9, jump: rnd() > 0.7, slide: rnd() > 0.7, trick: rnd() > 0.5 }; r.step(1 / 60, inp); for (const k of r.sk) { expect(Number.isFinite(k.s + k.x + k.h + k.v)).toBe(true); expect(Math.abs(k.x)).toBeLessThan(11.5); expect(k.h).toBeGreaterThan(-0.2); } }
   });
 });
-describe('coast road', () => {
-  beforeAll(() => K.setRoad('coast')); afterAll(() => K.setRoad('hill'));
+describe.each(['coast', 'mesa', 'riyadh'] as const)('painted road: %s', (road) => {
+  beforeAll(() => K.setRoad(road)); afterAll(() => K.setRoad('hill'));
   it('is as fast as the hill, so scores compare, and rivals ride it cleanly', () => {
-    for (const seed of [1, 7]) { const r = new RaceSim(['a', 'b', 'c', 'd'], 1, seed); r.started = true; let bails = 0; for (let i = 0; i < 60 * 200 && r.sk.slice(1).some((k) => !k.finish); i++) { r.step(1 / 60, idle); r.player.s = Math.max(...r.sk.slice(1).map((k) => k.s)); r.player.x = -9; r.player.state = 'ride'; r.player.safe = 9; bails += r.ev.filter((e) => e.t === 'bail' && e.id > 0).length; } const t = r.sk.slice(1).map((k) => k.finish); console.log('coast', seed, t.map((x) => x.toFixed(1)), bails); for (const x of t) { expect(x).toBeGreaterThan(90); expect(x).toBeLessThan(165); } expect(bails).toBeLessThan(12); }
+    for (const seed of [1, 7]) { const r = new RaceSim(['a', 'b', 'c', 'd'], 1, seed); r.started = true; let bails = 0; for (let i = 0; i < 60 * 200 && r.sk.slice(1).some((k) => !k.finish); i++) { r.step(1 / 60, idle); r.player.s = Math.max(...r.sk.slice(1).map((k) => k.s)); r.player.x = -9; r.player.state = 'ride'; r.player.safe = 9; bails += r.ev.filter((e) => e.t === 'bail' && e.id > 0).length; } const t = r.sk.slice(1).map((k) => k.finish); console.log(road, seed, t.map((x) => x.toFixed(1)), bails); for (const x of t) { expect(x).toBeGreaterThan(90); expect(x).toBeLessThan(165); } expect(bails).toBeLessThan(12); }
   });
-  it('keeps riders on the grass or behind the rail, never in the sea', () => { let rail = 0; for (let s = 0; s < K.FINISH; s += 2) { if (K.railed(s)) rail++; expect(K.reach(s, 1)).toBeLessThanOrEqual(10.3); expect(K.reach(s, -1)).toBeLessThanOrEqual(10.3); for (const t of [-10.3, 10.3]) { const p = K.place(s, t, 0, { x: 0, y: 0, z: 0 }); expect(K.roadY(s) + K.terrain(s, t, p.x, p.z)).toBeGreaterThan(4); } } expect(rail).toBeGreaterThan(60); });
+  it('keeps riders beside the road, never in the sea or under the ground', () => { let rail = 0; for (let s = 0; s < K.FINISH; s += 2) { if (K.railed(s)) rail++; expect(K.reach(s, 1)).toBeLessThanOrEqual(10.35); expect(K.reach(s, -1)).toBeLessThanOrEqual(10.35); for (const t of [-10.3, 10.3]) { const p = K.place(s, t, 0, { x: 0, y: 0, z: 0 }); expect(K.roadY(s) + K.terrain(s, t, p.x, p.z)).toBeGreaterThan(4); expect(Math.abs(K.terrain(s, t, p.x, p.z))).toBeLessThan(0.6); } } expect(rail > 60).toBe(road === 'coast'); });
+  it('land beside the road never sinks below the open country', () => { if (road !== 'coast') for (let s = 0; s < K.LENGTH; s += 7) for (const t of [-95, -60, -20, 20, 60, 95]) { const p = K.place(s, t, 0, { x: 0, y: 0, z: 0 }); expect(K.roadY(s) + K.terrain(s, t, p.x, p.z)).toBeGreaterThan(K.plain(p.z) + 0.2); } });
 });
+describe('traffic cones', () => {
+  const ride = (cone: boolean) => { const r = new RaceSim(['a'], 1, 7); r.started = true; r.cars.length = 0; r.obs = cone ? [{ kind: 'cone', s: 306, x: 0.1, hl: 0.17, hw: 0.17, h: 0.6 }] : []; const p = r.player; p.s = 300; p.x = 0; p.v = 15; let ev = 0; for (let i = 0; i < 60; i++) { r.step(1 / 60, go()); ev += r.ev.filter((e) => e.t === 'cone').length; } return { v: p.v, state: p.state, ev, o: r.obs[0] }; };
+  it('fall over without stopping the rider', () => { const a = ride(true), b = ride(false); expect(a.ev).toBe(1); expect(a.o.hit).toBeGreaterThan(0); expect(a.state).toBe('ride'); expect(a.v / b.v).toBeGreaterThan(0.97); expect(a.v).toBeLessThan(b.v); });
+  it('tumble smoothly, stay above the road and end lying down', () => { for (const v of [3, 9, 14, 28]) for (const side of [-0.3, 0, 0.3]) { let q = coneFall(0, v, side, 50); expect(Math.abs(q.x) + Math.abs(q.y) + Math.abs(q.z)).toBeLessThan(1e-6); for (let t = 0; t < 3; t += 1 / 60) { const n = coneFall(t, v, side, 50); expect(Math.hypot(n.x - q.x, n.y - q.y, n.z - q.z)).toBeLessThan(0.5); const mid = n.y + 0.24 * Math.cos(n.rx); expect(mid).toBeGreaterThan(0.11); expect(mid).toBeLessThan(1.1); q = n; } expect(Math.abs(Math.cos(q.rx))).toBeLessThan(0.02); } });
+});
+it('every road name survives a room, anything else means the first road', () => { for (const r of ROAD_IDS) expect(cleanRoad(r)).toBe(r); for (const x of [undefined, null, 'moon', 4]) expect(cleanRoad(x)).toBe('hill'); });

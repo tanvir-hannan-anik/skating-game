@@ -1,9 +1,10 @@
 /** Everything the admin can tune without a deploy. Shared by the game, the Worker and the admin page. */
 import { NO_SALE, cleanPrices, cleanSale, type Prices, type Sale } from './prices';
 export type SeasonId = 'clear' | 'autumn' | 'rain';
-export type RoadId = 'coast' | 'hill';
+export const ROAD_IDS = ['coast', 'mesa', 'riyadh', 'hill'] as const;
+export type RoadId = (typeof ROAD_IDS)[number];
 /** An older room or link that names no road means the first one there was. */
-export const cleanRoad = (v: unknown): RoadId => (v === 'coast' ? 'coast' : 'hill');
+export const cleanRoad = (v: unknown): RoadId => (ROAD_IDS.includes(v as RoadId) ? (v as RoadId) : 'hill');
 export interface Settings {
   announcement: string; maintenance: boolean; maintenanceText: string; seasons: Record<SeasonId, boolean>; defaultSeason: SeasonId; defaultGfx: 'auto' | 'standard' | 'high' | 'ultra'; leaderboard: boolean; multiplayer: boolean;
   race: { traffic: number; rivalPace: number; topSpeed: number; coinValue: number }; park: { seconds: number }; prices: Prices; sale: Sale;

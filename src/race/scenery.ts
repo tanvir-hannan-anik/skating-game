@@ -7,6 +7,7 @@ import { Grove, farTrees, leafTex, rockGeo, treeKit, tuftGeo, type Spot } from '
 import type { Look } from '../core/weather';
 import { buildingMats, house, tower } from '../world/buildings';
 import * as K from './track';
+import { coneFall } from './tumble';
 import type { Obstacle, RaceSim } from './sim';
 
 const CH = 120, V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -147,7 +148,7 @@ export function obstacleYard(scene: T.Scene, mats: Record<string, T.Material>, c
       for (const o of obs) { const f = proto[o.kind as keyof typeof proto]; if (!f) continue; const m = f(o); m.applyMatrix4(onTrack(o.s, o.x, 0.03)); m.traverse((x) => x.layers.enable(1)); road.add(m); obstacles.set(o, { mesh: m, hitAt: 0 }); }
     },
     update(s: number) {
-      for (const [o, v] of obstacles) { v.mesh.visible = o.s > s - 20 && o.s < s + 260; if (o.hit && !v.hitAt) v.hitAt = o.hit; if (v.hitAt) { const age = clock() - v.hitAt; if (o.kind === 'plank') v.mesh.children[0].rotation.x = Math.sin(Math.min(age, 0.5) * 18) * 0.07 * Math.max(0, 1 - age * 2); else if (o.kind === 'cone' || o.kind === 'barrier') { const k = Math.min(1, age / 0.5), c = v.mesh.children[0]; c.rotation.x = (k * Math.PI) / 2; c.position.set(0, 0.12 * k + Math.sin(k * Math.PI) * (o.kind === 'cone' ? 0.6 : 0.15), k * (o.kind === 'cone' ? 2.4 : 0.9)); } } }
+      for (const [o, v] of obstacles) { v.mesh.visible = o.s > s - 20 && o.s < s + 260; if (o.hit && !v.hitAt) v.hitAt = o.hit; if (v.hitAt) { const age = clock() - v.hitAt; if (o.kind === 'plank') v.mesh.children[0].rotation.x = Math.sin(Math.min(age, 0.5) * 18) * 0.07 * Math.max(0, 1 - age * 2); else if (o.kind === 'cone') { const p = coneFall(age, o.by?.v ?? 8, o.by?.side ?? 0, o.s), c = v.mesh.children[0]; c.position.set(p.x, p.y, p.z); c.rotation.set(p.rx, p.ry, 0, 'YXZ'); } else if (o.kind === 'barrier') { const k = Math.min(1, age / 0.5), c = v.mesh.children[0]; c.rotation.x = (k * Math.PI) / 2; c.position.set(0, 0.12 * k + Math.sin(k * Math.PI) * 0.15, k * 0.9); } } }
     },
   };
 }

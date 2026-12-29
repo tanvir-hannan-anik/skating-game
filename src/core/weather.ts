@@ -5,7 +5,7 @@ import type { Grade } from './post';
 export { SEASONS, type Season } from './weather-names';
 import type { Season } from './weather-names';
 export interface Look {
-  sky: 'clear' | 'autumn' | 'rain' | 'sunset' | 'coast-clear' | 'coast-autumn' | 'coast-rain'; /** the panorama is shown exactly as painted */ painted?: boolean; sun: T.Vector3; key: number; keyI: number; glow: [number, number, number]; hemi: [number, number, number]; fog: [number, number, number]; fogD: number; mist: number; skyK: number; env: number;
+  /** file in assets/sky */ sky: string; /** the panorama is shown exactly as painted */ painted?: boolean; sun: T.Vector3; key: number; keyI: number; glow: [number, number, number]; hemi: [number, number, number]; fog: [number, number, number]; fogD: number; mist: number; skyK: number; env: number;
   leaves: number[]; pine: boolean; ground: 'forest_leaves_02' | 'leafy_grass'; groundTint: number; far: [number, number, number]; grass: [number, number]; grassK: number; falling: number; litter: number;
   wet: number; puddles: number; rain: number; water: number; shafts: number; /** strength of drifting cloud shadows */ cloud: number; /** brightness of the asphalt */ road: number; /** how much sky the lake shows */ lake: number; /** sharpness of cast shadows: small = crisp */ soft: number; grade: Grade; ambLeaf: [number, number, number]; dust: number;
 }
@@ -26,6 +26,16 @@ export const COAST: Record<Season, Look> = {
   autumn: { ...RACE.autumn, ...CEL, sky: 'coast-autumn', sun: S(-122, 34), fog: [0.86, 0.68, 0.5], fogD: 0.00028, mist: 0, env: 1, shafts: 0, cloud: 0.5, falling: 1, litter: 0, soft: 1.1, water: 0x3a6fae, grade: { lo: [1, 0.99, 1.02], hi: [1.01, 1, 0.98], sat: 1.05, con: 0.08, bloom: 0.34, exposure: 1.05, ao: 0.9 } },
   rain: { ...RACE.rain, ...CEL, sky: 'coast-rain', sun: S(-120, 52), fog: [0.42, 0.52, 0.6], fogD: 0.0011, mist: 0, env: 1.1, litter: 0, soft: 2.4, water: 0x3d5f74, grade: { lo: [1, 1, 1.03], hi: [1, 1, 1.01], sat: 1, con: 0.08, bloom: 0.4, exposure: 1.08, ao: 0.8 } },
 };
+const DUST = [0xd98a5a, 0xc9774a, 0xe3a878, 0xb9683f, 0xd98a5a, 0xc9774a, 0xe3a878, 0xb9683f], SAND = [0xe8cf9c, 0xd9bd86, 0xf0dcb0, 0xcfae78, 0xe8cf9c, 0xd9bd86, 0xf0dcb0, 0xcfae78];
+/** Monument Valley. `autumn` is its low evening sun. */
+export const MESA: Record<Season, Look> = {
+  clear: { ...COAST.clear, sky: 'mesa-clear', leaves: DUST, fog: [0.62, 0.62, 0.72], fogD: 0.00026, dust: 0xd9a27e, sun: S(-122, 44) }, autumn: { ...COAST.autumn, sky: 'mesa-dusk', leaves: DUST, fog: [0.95, 0.52, 0.36], fogD: 0.0003, dust: 0xd9946c, falling: 0.4, sun: S(-124, 24), cloud: 0.3 }, rain: { ...COAST.rain, leaves: DUST, falling: 0.08 },
+};
+/** Riyadh. `autumn` is dusk, with the city lights on. */
+export const RIYADH: Record<Season, Look> = {
+  clear: { ...COAST.clear, sky: 'riyadh-clear', leaves: SAND, fog: [0.78, 0.76, 0.7], fogD: 0.00036, dust: 0xe0c79a, sun: S(-126, 50), cloud: 0.25 }, autumn: { ...COAST.autumn, sky: 'riyadh-dusk', leaves: SAND, fog: [0.62, 0.42, 0.46], fogD: 0.00036, dust: 0xcaa98c, falling: 0.25, sun: S(-118, 26), cloud: 0 }, rain: { ...COAST.rain, leaves: SAND, falling: 0.05 },
+};
+export const ROAD_LOOKS = { hill: RACE, coast: COAST, mesa: MESA, riyadh: RIYADH };
 /** A stadium after dark: floodlights and neon carry the scene, the season still decides rain and puddles. */
 export const atNight = (l: Look): Look => ({ ...l, sky: 'sunset', sun: S(-120, 52), key: 0xc4d4ff, keyI: 2.3, glow: [0.55, 0.62, 0.95], hemi: [0x6470b8, 0x40304a, 0.95], fog: [0.045, 0.05, 0.12], fogD: Math.max(l.fogD, 0.0032), mist: l.mist * 0.5, skyK: 0.13, env: 0.55, cloud: 0, shafts: 0, dust: 0x8a90b0, ambLeaf: [0.2, 0.2, 0.32], water: 0x101a3a, grade: { lo: [0.94, 0.95, 1.12], hi: [1.02, 0.99, 1.04], sat: 1.22, con: 0.24, bloom: 0.95, exposure: 1.25, ao: 1.8 } });
 /** The stadium keeps its own light but obeys the same weather rules. */

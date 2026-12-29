@@ -9,8 +9,20 @@ type Hit = { point: T.Vector3; n: T.Vector3; d: number };
 const G = 9.81, Y = new T.Vector3(0, 1, 0), wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class ParkWorld {
-  bvh: MeshBVH; private ray = new T.Ray();
-  constructor(public layout: ParkLayout) { this.bvh = new MeshBVH(layout.col.merged().get('c')!); }
+  bvh: MeshBVH; private ray = new T.Ray(); private bars: [T.Vector3, T.Vector3][];
+  constructor(public layout: ParkLayout) { this.bvh = new MeshBVH(layout.col.merged().get('c')!); this.bars = layout.rails.filter((r) => r.kind === 'rail').flatMap((r) => r.pts.slice(1).map((b, i): [T.Vector3, T.Vector3] => [r.pts[i], b])); }
+  /** Metal rails are thin lines, not part of the ground mesh, so wheels never land on them by accident. This is what stops a rider who
+   *  moves sideways into one: the push-back direction if stepping from `at` by (dx, dz) would bring them against a bar at body height. */
+  bar(at: T.Vector3, dx: number, dz: number): { n: T.Vector3; top: number } | null {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+    for (let k = 1; k <= n; k++) { const x = at.x + (dx * k) / n, z = at.z + (dz * k) / n;
+      for (const [a, b] of this.bars) {
+        if (x < Math.min(a.x, b.x) - BAR || x > Math.max(a.x, b.x) + BAR || z < Math.min(a.z, b.z) - BAR || z > Math.max(a.z, b.z) + BAR) continue;
+        const ex = b.x - a.x, ez = b.z - a.z, t = clamp(((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez)), px = a.x + ex * t, pz = a.z + ez * t, y = a.y + (b.y - a.y) * t; if (y < at.y + 0.14 || y > at.y + 1.55) continue;
+        let nx = at.x - px, nz = at.z - pz; const from = Math.hypot(nx, nz); if (Math.hypot(x - px, z - pz) >= BAR || nx * dx + nz * dz >= 0) continue; if (from < 1e-3) { nx = -dx; nz = -dz; } return { n: new T.Vector3(nx, 0, nz).normalize(), top: y };
+      } }
+    return null;
+  }
   cast(o: T.Vector3, d: T.Vector3, far: number): Hit | null {
     this.ray.origin.copy(o); this.ray.direction.copy(d);
     const h = this.bvh.raycastFirst(this.ray, T.DoubleSide, 0, far);
@@ -20,6 +32,7 @@ export class ParkWorld {
   }
 }
 
+/** half the width a rail takes away from a rider */ const BAR = 0.17;
 /** Rolls on any surface by following its normal, flies ballistically, locks to rails. */
 export class ParkSkater {
   pos = new T.Vector3(); up = new T.Vector3(0, 1, 0); fwd = new T.Vector3(0, 0, -1); vel = new T.Vector3();
@@ -76,6 +89,11 @@ export class ParkSkater {
         if (into > 4.5) this.stumble('wall', 0.75);
         this.fwd.addScaledVector(wall.n, -1.25 * wall.n.dot(this.fwd)); this.fwd.addScaledVector(this.up, -this.fwd.dot(this.up)); if (this.fwd.lengthSq() < 0.02) this.fwd.copy(wall.n); this.fwd.normalize(); this.v *= into > 1.5 ? 0.35 : 0.8; return;
       }
+      const bar = this.w.bar(this.pos, this.fwd.x * h, this.fwd.z * h);
+      if (bar) { // glance off along the rail, or bounce back when hit head-on
+        const into = -bar.n.dot(this.fwd) * this.v; if (into > 3) this.stumble('rail', 0.75);
+        this.fwd.addScaledVector(bar.n, -1.25 * bar.n.dot(this.fwd)); this.fwd.addScaledVector(this.up, -this.fwd.dot(this.up)); if (this.fwd.lengthSq() < 0.02) this.fwd.copy(bar.n); this.fwd.normalize(); this.v *= into > 1.5 ? 0.45 : 0.85; return;
+      }
       const g = this.w.cast(o.copy(this.pos).addScaledVector(this.fwd, h).addScaledVector(this.up, 0.6), d.copy(this.up).negate(), 0.6 + 0.16);
       if (!g) { this.vel.copy(this.fwd).multiplyScalar(this.v); this.pos.addScaledVector(this.fwd, h); this.takeoff(i, true); return; }
       const rise = 0.6 - g.d, away = this.fwd.dot(g.n);
@@ -119,6 +137,11 @@ export class ParkSkater {
       const into = -s.n.dot(this.vel); if (into > 12) { this.vel.addScaledVector(s.n, 1.3 * into); this.bail('wall'); return; } if (into > 5.5) this.stumble('wall', 1);
       this.vel.addScaledVector(s.n, 1.2 * into); this.vert = 0; step.copy(this.vel).multiplyScalar(dt);
     }
+    const bar = this.w.bar(this.pos, step.x, step.z);
+    if (bar) { // feet nearly over it: the board clips the top and carries on; lower down the rail wins
+      if (bar.top - this.pos.y < 0.24 && this.vel.y > -2.5) { this.pos.y = bar.top + 0.02; this.vel.y = Math.max(this.vel.y, 0.6); }
+      else { const hit = -this.vel.dot(bar.n); if (hit > 3) this.stumble('rail', 1); this.vel.addScaledVector(bar.n, 1.25 * hit); step.copy(this.vel).multiplyScalar(dt); }
+    }
     this.pos.add(step);
     if (this.vel.y < 0.4) { const g = this.w.cast(o.copy(this.pos).setY(this.pos.y + 0.3), new T.Vector3(0, -1, 0), 0.3); if (g && g.n.y > 0.3) { this.pos.copy(g.point); this.land(g.n, i); } }
   }
@@ -145,6 +168,8 @@ export class ParkSkater {
     if (names.length) this.add(names.join(' '), rough ? Math.round(pts * 0.5) : pts);
     this.vert = 0; this.reset();
   }
+  /** Another skater bumped into this one: roll off in direction `n` at speed `v`. */
+  shove(n: T.Vector3, v: number) { if (this.mode !== 'ground') return; this.fwd.copy(n).addScaledVector(this.up, -n.dot(this.up)).normalize(); this.v = v; this.stumble('skater', 1); }
   /** Knocked off balance but still on the board: loses speed, waves the arms about, rides on. */
   private stumble(by: string, keep: number) { this.v *= keep; if (this.wob < 0.35) this.ev.push({ t: 'save', by }); this.wob = 1; this.pushT = -1; }
   private add(name: string, pts: number) { const rep = this.combo.filter((c) => c === name).length, p = Math.round(pts / (1 + rep * 0.7)); this.combo.push(name); this.comboPts += p; this.comboT = 1.7; this.ev.push({ t: 'trick', name, pts: p }); }
@@ -191,6 +216,7 @@ export class ParkSkater {
     this.bailT += dt; this.vel.y -= G * dt;
     const d = this.vel.length() * dt, dir = this.vel.clone().normalize(), h = this.w.cast(this.pos.clone().addScaledVector(Y, 0.2), dir, d + 0.15);
     if (h) { const k = this.vel.dot(h.n); if (k < 0) this.vel.addScaledVector(h.n, -1.15 * k); }
+    const bar = this.w.bar(this.pos, this.vel.x * dt, this.vel.z * dt); if (bar) this.vel.addScaledVector(bar.n, -1.2 * this.vel.dot(bar.n));
     this.pos.addScaledVector(this.vel, dt);
     const g = this.w.cast(this.pos.clone().setY(this.pos.y + 0.6), new T.Vector3(0, -1, 0), 0.62);
     if (g) { this.pos.copy(g.point); if (this.vel.y < 0) this.vel.y = 0; const f = Math.exp(-(g.n.y > 0.8 ? 2.6 : 0.6) * dt); this.vel.x = this.vel.x * f + g.n.x * 5 * dt; this.vel.z = this.vel.z * f + g.n.z * 5 * dt; }

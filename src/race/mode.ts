@@ -3,9 +3,11 @@ import { Assets, U, WET, setFogSun } from '../core/assets';
 import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
 import { Ripples } from '../core/ripples';
 import { Mirror } from '../core/mirror';
-import { COAST, RACE, type Look, type Season } from '../core/weather';
+import { ROAD_LOOKS, type Look, type Season } from '../core/weather';
 import { keepColours } from '../core/display';
 import { buildCoast } from './coast';
+import { buildMesa } from './mesa';
+import { buildRiyadh } from './riyadh';
 import { PuddleMap } from './wet';
 import { clamp, damp, lerp, smooth } from '../core/noise';
 import type { Input } from '../core/input';
@@ -25,6 +27,7 @@ import type { RoomClient } from './net';
 import { buildRace, onTrack, type RaceScene } from './scenery';
 import * as K from './track';
 
+const BUILD = { hill: buildRace, coast: buildCoast, mesa: buildMesa, riyadh: buildRiyadh };
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const hash = (t: string) => { let h = 2166136261; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }, dice = () => Math.floor(Math.random() * 2 ** 31);
 export interface Online { room: RoomClient; /** room slot of each rider, the local player first */ slots: number[] }
@@ -43,14 +46,14 @@ export class RaceMode implements Mode {
   private fresh(d: number) { const o = this.online; return new RaceSim(this.names, d, o ? hash(`${o.room.code}:${o.room.room?.round ?? 0}`) : RaceMode.roll ?? dice(), { tune: this.tune, grid: o?.slots, world: this.world }); }
 
   static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, crew: Outfit[], names: string[], difficulty: number, tune: Tune, online: Online | undefined, season: Season, road: K.RoadId, tick: (t: string) => Promise<void>) {
-    K.setRoad(road); const m = new RaceMode(a, q, snd, crew, names, difficulty, tune, online, RaceMode.worldFor(online)), s = m.scene, l = (m.look = (road === 'coast' ? COAST : RACE)[season]); m.season = season; m.road = road; keepColours(l.grade); m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts; m.glow = l.glow;
+    K.setRoad(road); const m = new RaceMode(a, q, snd, crew, names, difficulty, tune, online, RaceMode.worldFor(online)), s = m.scene, l = (m.look = ROAD_LOOKS[road][season]); m.season = season; m.road = road; keepColours(l.grade); m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts; m.glow = l.glow;
     setFogSun(l.sun, l.rain ? [1, 1, 1] : season === 'autumn' ? [1.28, 1.08, 0.88] : [1.12, 1.08, 1.0], [l.mist * 0.5, 4, 0.035]); U.sunDir.value.copy(l.sun); U.sunColor.value.setRGB(...l.glow); U.wind.value = season === 'autumn' ? 1.15 : l.rain ? 1.6 : 1;
     s.fog = new T.FogExp2(new T.Color(...l.fog), l.fogD); m.camera.far = q.far;
     await tick(l.rain ? 'Gathering the clouds' : 'Raising the sun'); const map = a.tex(`sky/${l.sky}.webp`, true); await a.ready(map); m.sky = makeSky(r, s, a, l, map);
     const hemi = new T.HemisphereLight(l.hemi[0], l.hemi[1], l.hemi[2]); s.add(hemi); hemi.layers.enable(1);
     m.pud = new PuddleMap(l.puddles, m.world); m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.tPud.value = m.pud.tex; WET.uRefOn.value = 0; if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 22, l.rain); U.cloud.value = l.painted ? 0 : l.cloud;
     const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); k.position.copy(l.sun); k.shadow.camera.near = 0.5; k.shadow.camera.far = q.shadowDist; k.shadow.bias = -0.0004; k.shadow.normalBias = 0.05; k.shadow.radius = l.soft; s.add(k);
-    await tick('Paving the road'); m.env = (road === 'coast' ? buildCoast : buildRace)(s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles), m.world);
+    await tick('Paving the road'); m.env = BUILD[road](s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles), m.world);
     await tick('Shaking the trees'); m.leaves = new FallingLeaves(Math.round(q.leaves * l.falling), l.leaves, m.env.leafT, new T.Color(...l.ambLeaf)); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); m.patter = new RainSplash(Math.round(q.rain * 0.42), new T.Color(...l.fog).lerp(new T.Color(1, 1, 1), 0.55)); s.add(m.patter.mesh); } s.add(m.leaves.mesh); m.fx = new Burst(q.tier === 'lite' ? 260 : l.puddles ? 1000 : 340, new T.Color(...l.glow).lerp(new T.Color(1, 1, 1), 0.3)); s.add(m.fx.mesh); { const sky = new T.Color(...l.fog).lerp(new T.Color(1, 1, 1), l.rain ? 0.35 : 0.5), w = m.fx.water; w.wSky.value.copy(sky); w.wDeep.value.copy(sky).multiplyScalar(0.24).lerp(new T.Color(l.water), 0.25); w.wSun.value.setRGB(...l.glow).multiplyScalar(l.rain ? 0.35 : 1.6); m.haze = [sky.getHex()]; }
     m.cars = m.sim.cars.map((c) => { const x = new CarModel(c.kind, c.color, m.env.blob, l.painted ? 'cel' : q.tier === 'high' || q.tier === 'ultra' ? 'full' : 'lean'); s.add(x.g); x.g.traverse((o) => { if ((o as T.Mesh).material !== m.env.blob) o.layers.enable(1); }); return x; });
     m.makeCoins(); await tick('Calling the crew'); crew.forEach(() => { m.poses.push(restPose()); m.yv.push(0); });
@@ -104,8 +107,9 @@ export class RaceMode implements Mode {
       if (e.t === 'jump' && mine) s.pop(); if (e.t === 'push' && mine) s.push();
       if (e.t === 'land') { if (mine) { s.land(e.k); this.shake = Math.max(this.shake, e.k * 0.22); this.dipV -= 0.5 + e.k * 1.1; } this.fx.emit('dust', 9, at, { vel: fwd.clone().multiplyScalar(0.45), spread: 2.2, up: 0.7, size: [0.15, 0.95], life: 0.65, color: [this.look.dust], alpha: 0.26 }); this.fx.emit('leaf', 7, at, { vel: fwd.clone().multiplyScalar(0.4), spread: 2.6, up: 2.4, size: [0.13, 0.13], life: 1.2, color: this.look.leaves, jitter: 0.7 }); }
       if (e.t === 'bail') { if (mine) { s.crash(); this.shake = 1; this.hurt = 1; } this.fx.emit('dust', 22, at, { vel: fwd.clone().multiplyScalar(0.5), spread: 3.4, up: 1.6, size: [0.25, 1.5], life: 0.9, color: [this.look.dust], alpha: 0.32, jitter: 0.5 }); this.fx.emit('leaf', 22, at, { vel: fwd.clone().multiplyScalar(0.5), spread: 4, up: 4, size: [0.14, 0.14], life: 1.5, color: this.look.leaves, jitter: 1 }); }
-      if (e.t === 'rail' && mine) { s.knock(); this.shake = 0.35; const sd = Math.sign(k!.x); this.fx.emit('spark', 12, at.clone().add(V(Math.cos(K.heading(k!.s)) * sd * 0.3, 0.5, Math.sin(K.heading(k!.s)) * sd * 0.3)), { vel: fwd.clone().multiplyScalar(0.6), spread: 3, up: 2, size: [0.03, 0.01], life: 0.4, color: [0xffb040], alpha: 1 }); }
+      if (e.t === 'rail' && mine) { s.knock(); this.shake = 0.35; const sd = Math.sign(k!.x); if (K.railed(k!.s) || K.zoneAt(k!.s) !== 'forest')  this.fx.emit('spark', 12, at.clone().add(V(Math.cos(K.heading(k!.s)) * sd * 0.3, 0.5, Math.sin(K.heading(k!.s)) * sd * 0.3)), { vel: fwd.clone().multiplyScalar(0.6), spread: 3, up: 2, size: [0.03, 0.01], life: 0.4, color: [0xffb040], alpha: 1 }); }
       if ((e.t === 'plank' || e.t === 'curb') && mine) { s.knock(); this.shake = Math.max(this.shake, 0.18); }
+      if (e.t === 'cone' && mine) { s.cone(); this.shake = Math.max(this.shake, 0.07); }
       if (e.t === 'pass') s.good();
       if (e.t === 'near' || e.t === 'trick') if (mine) s.whoosh(); if (e.t === 'horn') s.horn(); if (e.t === 'finish' && mine) s.good();
       if (mine || e.t === 'finish') this.onEvent?.(e);

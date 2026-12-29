@@ -1,74 +1,45 @@
 import * as T from 'three';
 import { Batch, surface, xf } from '../core/geo';
-import { U, patch, type Assets } from '../core/assets';
-import { LOOK, LOOK_GLSL } from '../core/display';
+import { patch, type Assets } from '../core/assets';
 import { clamp, fbm, lerp, noise2, rng, smooth } from '../core/noise';
 import type { Quality } from '../core/quality';
-import { TOON, toon, type ToonKind } from '../core/toon';
+import { toon } from '../core/toon';
 import type { Look } from '../core/weather';
-import { Grove, leafTex, tuftGeo, type Spot, type TreeKit } from '../world/trees';
-import { freeze, obstacleYard, onTrack, softBlob, strip, stripeMat, type RaceScene } from './scenery';
+import { tuftGeo, type Spot, type TreeKit } from '../world/trees';
+import { C, CH, Cel, V, landAt, limb, puffs, seasonOf, tint, type Ball, type Base } from './cel';
+import { onTrack, strip, type RaceScene } from './scenery';
 import type { Obstacle, RaceSim } from './sim';
 import * as K from './track';
 
-const CH = 120, V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), C = (h: string) => new T.Color(h);
 /** Colours as they should look on screen; the grade is undone for them (core/display.ts). */
-interface Paint { grass: string; crest: string; dirt: string; sand: string; rock: string; road: string; trees: string[]; bush: string[]; trunk: string; blade: [string, string]; sea: string; shallow: string; ridge: [string, string][]; lit: [number, number, number]; dark: [number, number, number] }
+interface Paint extends Base { grass: string; crest: string; dirt: string; sand: string; rock: string; trees: string[]; bush: string[]; trunk: string; blade: [string, string]; sea: string; shallow: string }
 const PAINT: Record<'clear' | 'autumn' | 'rain', Paint> = {
   clear: { grass: '#93bd3f', crest: '#abc94a', dirt: '#7b7a86', sand: '#e6d9a8', rock: '#8f8b98', road: '#6b6f82', trees: ['#4d9a35', '#3f8c35', '#5aa63a', '#48943f'], bush: ['#4f9c35', '#62ab3a', '#458f37'], trunk: '#6d3d30', blade: ['#4c8a30', '#b3d355'], sea: '#2377c4', shallow: '#4fc3d2', ridge: [['#3f9a7c', '#5fb3a4'], ['#4d97b8', '#7cbcd6'], ['#6ba9dc', '#a5d2ee']], lit: [1, 1, 0.97], dark: [0.3, 0.42, 0.56] },
   autumn: { grass: '#c9a545', crest: '#dcb954', dirt: '#86786f', sand: '#ecd3a0', rock: '#94847e', road: '#756e78', trees: ['#e2702a', '#ef9a34', '#d2502b', '#f0b53e'], bush: ['#d9822f', '#c9992f', '#a88a34'], trunk: '#5f3a30', blade: ['#a8792c', '#f0cf6a'], sea: '#3a78b4', shallow: '#74b9c0', ridge: [['#a8804e', '#c79d62'], ['#8f86a0', '#b7a3ac'], ['#b09fb8', '#dcbfae']], lit: [1, 0.96, 0.87], dark: [0.4, 0.38, 0.52] },
   rain: { grass: '#6f9a4c', crest: '#7fa857', dirt: '#6b7079', sand: '#b9b39a', rock: '#777c88', road: '#626978', trees: ['#3f7d42', '#377242', '#4a8a47', '#417b48'], bush: ['#437f42', '#528c46', '#3b7543'], trunk: '#52362f', blade: ['#3f7238', '#93b867'], sea: '#4a7791', shallow: '#6f9fae', ridge: [['#57806f', '#6d9282'], ['#6d8b99', '#839eab'], ['#869eac', '#9bb0bc']], lit: [0.94, 0.97, 1], dark: [0.55, 0.62, 0.72] },
 };
-/** Pads and puffs: squashed, lumpy balls with a few loose leaves standing off the outline. Solid geometry, so nothing is drawn twice through transparent texture. */
-function puffs(balls: { c: T.Vector3; r: T.Vector3 }[], detail: number, sprigs: number, seed: number, trunk?: T.BufferGeometry, bark?: T.Color) {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], r = rng(seed), box = new T.Box3(); for (const b of balls) box.expandByPoint(b.c); const mid = box.getCenter(V()), n = V(), p = V(), q = V();
-  const put = (at: T.Vector3, nn: T.Vector3, k: number) => { pos.push(at.x, at.y, at.z); nor.push(nn.x, nn.y, nn.z); col.push(k, k, k); uv.push(0, 0); };
-  const g = new T.IcosahedronGeometry(1, detail).attributes.position;
-  balls.forEach((b, bi) => {
-    const skin = (d: T.Vector3) => { const k = 1 + (noise2(d.x * 2.6 + bi * 7 + 20, d.y * 2.6 + d.z * 2.1 + 20) - 0.5) * 0.42; return p.copy(d).multiplyScalar(k).multiply(b.r).add(b.c); }, dir = (d: T.Vector3) => n.copy(d).divide(b.r).normalize().addScaledVector(q.copy(b.c).sub(mid).normalize(), 0.35).normalize();
-    const d = V(); for (let i = 0; i < g.count; i++) { d.fromBufferAttribute(g, i); put(skin(d), dir(d), 0.86 + 0.14 * smooth(-0.6, 0.5, d.y)); }
-    for (let i = 0; i < sprigs / balls.length; i++) { const a = r() * 6.28, y = r() * 1.5 - 0.6, h = Math.sqrt(Math.max(0, 1 - y * y)); d.set(Math.cos(a) * h, clamp(y, -1, 1), Math.sin(a) * h).normalize(); const at = skin(d).clone(), nn = dir(d).clone(), t = V(-d.z, 0.2, d.x).normalize(), s = 0.13 + r() * 0.13, tip = at.clone().addScaledVector(d, 0.2 + r() * 0.26).addScaledVector(t, (r() - 0.5) * 0.3); put(at.clone().addScaledVector(t, -s), nn, 0.95); put(at.clone().addScaledVector(t, s), nn, 0.95); put(tip, nn, 1); }
-  });
-  if (trunk) { const t = trunk.toNonIndexed(), tp = t.attributes.position, tn = t.attributes.normal; for (let i = 0; i < tp.count; i++) { pos.push(tp.getX(i), tp.getY(i), tp.getZ(i)); nor.push(tn.getX(i), tn.getY(i), tn.getZ(i)); col.push(bark!.r, bark!.g, bark!.b); uv.push(1, 0); } }
-  const o = new T.BufferGeometry(); for (const [k, a, w] of [['position', pos, 3], ['normal', nor, 3], ['color', col, 3], ['uv', uv, 2]] as const) o.setAttribute(k, new T.Float32BufferAttribute(a, w)); return o;
-}
-function limb(b: Batch, pts: T.Vector3[], r0: number, r1: number, seg: number) { for (let i = 1; i < pts.length; i++) { const A = pts[i - 1], B = pts[i], L = A.distanceTo(B), k = (j: number) => lerp(r0, r1, j / (pts.length - 1)), m = new T.Matrix4().compose(A.clone().lerp(B, 0.5), new T.Quaternion().setFromUnitVectors(V(0, 1), B.clone().sub(A).normalize()), V(1, 1, 1)); b.add('w', new T.CylinderGeometry(k(i), k(i - 1), L * 1.04, seg, 1, true), { m }); } }
 /** Coastal pine with flat cloud pads, or a round broadleaf. */
 function tree(seed: number, pine: boolean, bark: T.Color, fine: number): TreeKit['variants'][0] {
-  const r = rng(seed), H = pine ? 9.2 + r() * 2 : 6.6 + r() * 1.2, lx = (r() - 0.5) * 2, lz = (r() - 0.5) * 1.6, tr = (k: number) => V(lx * k * k + Math.sin(k * 5 + seed) * 0.28, H * k - 0.4, lz * k * k), near = new Batch(), far = new Batch(), balls: { c: T.Vector3; r: T.Vector3 }[] = [];
+  const r = rng(seed), H = pine ? 9.2 + r() * 2 : 6.6 + r() * 1.2, lx = (r() - 0.5) * 2, lz = (r() - 0.5) * 1.6, tr = (k: number) => V(lx * k * k + Math.sin(k * 5 + seed) * 0.28, H * k - 0.4, lz * k * k), near = new Batch(), far = new Batch(), balls: Ball[] = [];
   const trunk = [0, 0.3, 0.55, 0.8, pine ? 0.98 : 0.86].map(tr); limb(near, trunk, 0.36, 0.13, 8); limb(far, [trunk[0], trunk[2], trunk[4]], 0.36, 0.13, 5);
   if (pine) { const n = 7; for (let i = 0; i < n; i++) { const k = 0.4 + (0.6 * i) / (n - 1), a = i * 2.4 + r(), L = (1 - k) * 3.3 + (i === n - 1 ? 0 : 0.95), p = tr(k), e = p.clone().add(V(Math.cos(a) * L, 0.35, Math.sin(a) * L)); if (L) { limb(near, [p, p.clone().lerp(e, 0.55).add(V(0, -0.1, 0)), e], 0.11, 0.05, 5); limb(far, [p, e], 0.1, 0.05, 3); } const R = 1.05 + (1 - k) * 1.25; for (let j = 0; j < 3; j++) { const b = j * 2.1 + r(), s = j ? 0.68 : 1; balls.push({ c: e.clone().add(V(Math.cos(b) * R * 0.72 * +!!j, j ? -0.05 - r() * 0.2 : 0.25, Math.sin(b) * R * 0.72 * +!!j)), r: V(R * s * 1.12, R * s * 0.55, R * s) }); } } }
   else for (let i = 0; i < 13; i++) { const y = i / 12, a = i * 2.4, w = Math.sin(clamp(y * 0.86 + 0.16) * Math.PI) * 2.1, s = 1.25 + r() * 0.5; balls.push({ c: tr(0.8).add(V(Math.cos(a) * w, -1.1 + y * 3.6, Math.sin(a) * w)), r: V(s * 1.1, s * 0.86, s) }); }
   const top = Math.max(...balls.map((b) => b.c.y + b.r.y)); return { near: puffs(balls, fine, 320, seed, near.merged().get('w')!, bark), far: puffs(balls.filter((_, i) => (pine ? i % 3 < 2 : i % 4 < 3)), 1, 90, seed, far.merged().get('w')!, bark), h: top };
 }
-const seasonOf = (l: Look) => (l.rain ? 'rain' : l.pine ? 'clear' : 'autumn');
 
 /** Headlands above the bay. Everything is flat-shaded geometry in vertex colours: no ground textures to download, few draw calls, the same view distance on every level. */
 export function buildCoast(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, clock: () => number, look: Look, water: (s: number, t: number) => number, seed = 99): RaceScene {
-  const P = PAINT[seasonOf(look)], r = rng(seed), green = look.pine; void water; const key = new T.Color(look.key);
-  TOON.uKey.value = ((key.r + key.g + key.b) / 3) * look.keyI / Math.PI; TOON.uLit.value.set(...P.lit); TOON.uDark.value.set(...P.dark); TOON.uDrift.value = look.cloud;
-  const lam = (o: T.MeshLambertMaterialParameters = {}, kind: ToonKind = 'flat') => toon(new T.MeshLambertMaterial({ vertexColors: true, ...o }), kind), white = new T.DataTexture(new Uint8Array(16).fill(255), 2, 2); white.needsUpdate = true; const lift = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
-  const mats: Record<string, T.Material> = {
-    road: toon(patch(new T.MeshLambertMaterial({ color: P.road, map: white, vertexColors: true }), { wet: 'road' }), 'road'), paint: lam(lift, 'paint'), ground: lam({}, 'grass'), solid: lam(), sea: lam({}, 'sea'), leaf: lam({ side: T.DoubleSide }, 'leaf'),
-    // names the shared obstacle models ask for
-    wood: lam({ color: '#c98d54' }), coat: lam(), stripe: toon(new T.MeshLambertMaterial({ map: (stripeMat() as T.MeshStandardMaterial).map }), 'flat'),
-  };
+  const P = PAINT[seasonOf(look)], r = rng(seed), green = look.pine; void water; void a; const W = new Cel(scene, q, look, P, 'grass'), mats = W.mats; mats.sea = W.lam({}, 'sea');
   const bark = C(P.trunk), fine = q.lod > 150 ? 2 : 1, variants = green ? [tree(3, true, bark, fine), tree(17, false, bark, fine), tree(42, true, bark, fine)] : [tree(3, true, bark, fine), tree(17, false, bark, fine), tree(29, false, bark, fine)];
-  const card = (() => { const tk = new Batch().cyl('c', 0.012, 0.03, 0.6, 4, { m: xf(0, 0.3, 0) }).merged().get('c')!; const l: { c: T.Vector3; r: T.Vector3 }[] = green ? [[0.42, 0.26, -0.05], [0.62, 0.22, 0.06], [0.8, 0.17, -0.03], [0.93, 0.1, 0]].map(([y, R, x]) => ({ c: V(x, y, x * 0.6), r: V(R, 0.085, R) })) : [{ c: V(0, 0.62, 0), r: V(0.36, 0.3, 0.36) }, { c: V(0.05, 0.84, 0.02), r: V(0.24, 0.16, 0.24) }]; return puffs(l, 0, 0, 5, tk, bark); })();
+  const card = (() => { const tk = new Batch().cyl('c', 0.012, 0.03, 0.6, 4, { m: xf(0, 0.3, 0) }).merged().get('c')!; const l: Ball[] = green ? [[0.42, 0.26, -0.05], [0.62, 0.22, 0.06], [0.8, 0.17, -0.03], [0.93, 0.1, 0]].map(([y, R, x]) => ({ c: V(x, y, x * 0.6), r: V(R, 0.085, R) })) : [{ c: V(0, 0.62, 0), r: V(0.36, 0.3, 0.36) }, { c: V(0.05, 0.84, 0.02), r: V(0.24, 0.16, 0.24) }]; return puffs(l, 0, 0, 5, tk, bark); })();
   const bushBalls = Array.from({ length: 5 }, (_, i) => { const t = i * 2.4, d = i ? 0.75 : 0, s = 0.72 + r() * 0.3; return { c: V(Math.cos(t) * d, 0.42 + (i ? 0 : 0.35), Math.sin(t) * d), r: V(s, s * 0.8, s) }; }), bushGeo = puffs(bushBalls, 1, 60, 8), bushFar = puffs(bushBalls.slice(0, 4), 0, 0, 8);
-  const kit: TreeKit = { bark: mats.leaf, leaf: mats.leaf, variants, bush: bushGeo, card: { geo: card, mat: mats.leaf } }, TUFT = tuftGeo(C(P.blade[0]), C(P.blade[1])), blade = toon(patch(new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }), { blade: true }), 'flat');
-  const chunks: { g: T.Group; s: number }[] = [], groves: Grove[] = [], lawns: { m: T.InstancedMesh; s: number }[] = [], hedges: { m: T.InstancedMesh; s: number }[] = [], treeCol = P.trees.map(C), bushCol = P.bush.map(C), grass = C(P.grass), crest = C(P.crest), dirt = C(P.dirt), sand = C(P.sand), rock = C(P.rock), sea = C(P.sea), shallow = C(P.shallow);
-  const landAt = (s: number, t: number) => { const p = K.place(s, t, 0, V()); return K.terrain(s, t, p.x, p.z) - K.bank(s) * clamp(t, -12, 12); }, high = (s: number, t: number) => K.roadY(s) + landAt(s, t);
-  const tint = (g: T.BufferGeometry, f: (x: number, y: number, z: number, ny: number, i: number) => T.Color) => { const p = g.attributes.position, n = g.attributes.normal, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const k = f(p.getX(i), p.getY(i), p.getZ(i), n.getY(i), i); c.set([k.r, k.g, k.b], i * 3); } g.setAttribute('color', new T.BufferAttribute(c, 3)); return g; }, tmp = new T.Color();
+  W.kit = { bark: mats.leaf, leaf: mats.leaf, variants, bush: bushGeo, card: { geo: card, mat: mats.leaf } } satisfies TreeKit; const TUFT = tuftGeo(C(P.blade[0]), C(P.blade[1])), blade = toon(patch(new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }), { blade: true }), 'flat');
+  const treeCol = P.trees.map(C), bushCol = P.bush.map(C), grass = C(P.grass), crest = C(P.crest), dirt = C(P.dirt), sand = C(P.sand), rock = C(P.rock), sea = C(P.sea), shallow = C(P.shallow), tmp = new T.Color(), high = (s: number, t: number) => K.roadY(s) + landAt(s, t);
   const COLS = [7.8, 8.7, 9.6, 11, 13.5, 17, 22, 29, 38, 50, 65, 82, 100, 104];
 
-  for (let c0 = -60; c0 < K.LENGTH; c0 += CH) {
-    const c1 = Math.min(c0 + CH, K.LENGTH), g = new T.Group(), b = new Batch(); chunks.push({ g, s: c0 }); scene.add(g);
-    b.add('road', strip(c0, c1, 4, () => [-7.9, -4, 0, 4, 7.9].map((t) => [t, 0.035 * (1 - (t / 7.9) ** 2)] as [number, number]), (s, t) => [t / 4, s / 4]));
-    const line = (col: string, t0: number, w: number, s0 = c0, s1 = c1) => b.add('paint', strip(s0, s1, 4, () => [t0 - w / 2, t0 + w / 2].map((t) => [t, 0.035 * (1 - (t0 / 7.9) ** 2) + 0.006] as [number, number]), (s, t) => [t, s]), { color: C(col) });
-    line('#f7b519', 0, 0.36); line('#eef0f2', -7.1, 0.19); line('#eef0f2', 7.1, 0.19); for (let s = Math.ceil(c0 / 12) * 12; s < c1 - 3; s += 12) for (const t of [-3.7, 3.7]) line('#d5d9e0', t, 0.11, s, s + 3.4);
-    for (const sd of [-1, 1]) { const l = sd > 0 ? COLS : COLS.slice().reverse().map((t) => -t), W = l.length;
-      b.add('ground', tint(strip(c0, c1, 5, (s) => l.map((t) => { const at = Math.abs(t); return [t, at < 8 ? -0.01 : at < 10 ? 0.02 : at > 101 ? -K.roadY(s) - 6 : landAt(s, t)]; }), (s, t) => [t, s]), (_x, y, _z, ny, i) => { const at = Math.abs(l[i % W]); if (at < 9) return at < 8 ? dirt : tmp.copy(dirt).lerp(grass, 0.35); return tmp.copy(grass).lerp(crest, smooth(0.955, 0.99, ny)).lerp(rock, 1 - smooth(0.5, 0.62, ny)).lerp(sand, 1 - smooth(1.2, 3, y)); })); }
+  W.each((c0, c1, b, g) => {
+    W.asphalt(b, c0, c1); W.line(b, '#f7b519', 0, 0.36, c0, c1); W.line(b, '#eef0f2', -7.1, 0.19, c0, c1); W.line(b, '#eef0f2', 7.1, 0.19, c0, c1); W.dashes(b, '#d5d9e0', c0, c1);
+    for (const sd of [-1, 1]) W.land(b, c0, c1, sd, COLS, (s) => -K.roadY(s) - 6, (at, y, ny) => (at < 9 ? (at < 8 ? dirt : tmp.copy(dirt).lerp(grass, 0.35)) : tmp.copy(grass).lerp(crest, smooth(0.955, 0.99, ny)).lerp(rock, 1 - smooth(0.5, 0.62, ny)).lerp(sand, 1 - smooth(1.2, 3, y))));
     // shallows: the sea turns turquoise toward the beach
     b.add('sea', tint(strip(c0, c1, 8, (s) => [74, 92, 112, 140].map((t) => [t, 0.14 - K.roadY(s) - (t > 130 ? 0.12 : 0)]), (s, t) => [t, s]), (_x, _y, _z, _n, i) => tmp.copy([shallow, shallow, shallow, sea][i % 4]).lerp(sea, i % 4 === 2 ? 0.45 : 0)));
     // --- things standing beside the road; the hittable ones come from the collision list
@@ -76,32 +47,15 @@ export function buildCoast(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, 
     for (const o of sim.obs as Obstacle[]) if (o.s >= c0 && o.s < c1) { if (o.kind === 'tree' && (o.x < 0 ? noise2(o.s * 0.03, 9.4) > 0.42 : !bay(o.s))) plant(o.s, o.x, 0.82 + r() * 0.28); else if (o.kind === 'rock') { b.add('solid', new T.IcosahedronGeometry(1, 1), { m: onTrack(o.s, o.x, 0.25, r() * 6.28, false).scale(V(0.95, 0.75, 0.9)), color: rock }); } }
     for (let s = c0; s < c1; s += 9) { for (const [t0, w, pr] of [[17, 9, 0.5], [30, 16, 0.6], [52, 30, 0.6]]) if (r() < pr * lerp(0.75, 1, q.trees)) plant(s + r() * 9, -(t0 + r() * w), 0.85 + r() * 0.4); if (r() < 0.22) plant(s + r() * 9, 24 + r() * 34, 0.75 + r() * 0.35); }
     for (let s = c0; s < c1; s += 5) { if (noise2(s * 0.022, 2.4) > 0.36 && r() < 0.8) shrub(s + r() * 5, -(12.4 + r() * 5), 1 + r() * 1.15); if (r() < 0.34) shrub(s + r() * 5, -(20 + r() * 40), 1.2 + r() * 1.6); if (r() < 0.3) shrub(s + r() * 5, 15 + r() * 26, 0.8 + r()); }
-    { const mid = K.place(c0 + CH / 2, 0, 0, V()), h = K.heading(c0 + CH / 2), f = V(Math.sin(h), 0, -Math.cos(h)), half: Spot[][] = [[], []]; for (const sp of spots) half[V().setFromMatrixPosition(sp.m).sub(mid).dot(f) > 0 ? 1 : 0].push(sp); for (const l of half) if (l.length) { const gv = new Grove(kit, l, q.lod > 0, true); groves.push(gv); g.add(gv.g); } }
-    if (bushes.length) { const m = new T.InstancedMesh(bushGeo, mats.leaf, bushes.length); bushes.forEach((x, i) => { m.setMatrixAt(i, x.m); m.setColorAt(i, x.c); }); m.castShadow = q.tier !== 'lite'; m.receiveShadow = true; m.computeBoundingSphere(); g.add(m); hedges.push({ m, s: c0 }); }
-    { const M: T.Matrix4[] = [], n = Math.round(1500 * q.grass); for (let i = 0; i < n * 2 && M.length < n; i++) { const s = c0 + r() * CH, t = (r() < 0.5 ? -1 : 1) * (8.8 + Math.pow(r(), 1.7) * 19), p = K.place(s, t, 0, V()), clump = noise2(p.x * 0.22, p.z * 0.22); if (clump < 0.5) continue; M.push(onTrack(s, t, landAt(s, t) - 0.02, r() * 6.28, false).scale(V(1, 1, 1).multiplyScalar(0.6 + clump * 0.75))); } if (M.length) { const m = new T.InstancedMesh(TUFT, blade, M.length); M.forEach((x, i) => m.setMatrixAt(i, x)); m.receiveShadow = true; m.computeBoundingSphere(); g.add(m); lawns.push({ m, s: c0 }); } }
+    W.trees(g, c0, spots); W.shrubs(g, c0, bushes, bushGeo, bushFar); W.blades(g, c0, TUFT, blade, Math.round(1500 * q.grass));
     const S = (w: number, h: number, d: number, m: T.Matrix4, col: string) => b.box('solid', w, h, d, { m, color: C(col) });
     for (let s = Math.ceil(c0 / 24) * 24; s < c1; s += 24) for (const sd of [-1, 1]) { const m = onTrack(s, sd * 8.75, 0, 0, false).multiply(xf(0, 0, 0, 0, 0, (r() - 0.5) * 0.05)); S(0.13, 0.95, 0.08, m.clone().multiply(xf(0, 0.47, 0)), '#f4f5f8'); S(0.136, 0.17, 0.086, m.clone().multiply(xf(0, 0.83, 0)), '#f0542b'); }
     for (let s = Math.ceil(c0 / 4) * 4; s < c1; s += 4) if (K.railed(s)) { S(0.13, 0.85, 0.13, onTrack(s, 8.55, 0.32, 0, false), '#dfe6f5'); if (K.railed(s + 4)) for (const [h0, h1, col] of [[0.36, 0.62, '#3d68c8'], [0.62, 0.7, '#6f95e4']] as const) { b.add('solid', strip(s, s + 4, 4, () => [[8.46, h0], [8.44, h1]], (u, t) => [t, u]), { color: C(col) }); b.add('solid', strip(s, s + 4, 4, () => [[8.47, h1], [8.49, h0]], (u, t) => [t, u]), { color: C(col) }); } }
     for (let s = Math.ceil(c0 / 26) * 26; s < c1; s += 26) { const cv = K.curvature(s); if (Math.abs(cv) < 0.0046 || s < 80 || s > 2200) continue; const sd = cv > 0 ? -1 : 1, m = onTrack(s, sd * 10.6, landAt(s, sd * 10.6), 0, false), at = (x: number, y: number, z: number, rz = 0) => m.clone().multiply(xf(x, y, z, 0, 0, rz)); S(0.09, 1.9, 0.09, at(0, 0.85, 0.06), '#e6e9f2'); S(1.12, 0.74, 0.05, at(0, 1.62, 0), '#f8bb1c'); // two chevrons pointing into the bend, facing oncoming riders
       for (const x of [-0.24, 0.24]) for (const k of [-1, 1]) S(0.15, 0.4, 0.02, at(x + sd * 0.02, 1.62 + k * 0.14, -0.035, k * sd * 0.72), '#2a2f52'); }
-    // power poles and their wires, always between you and the bay
-    const PT = 12.4, wire = C('#28304a'), head = (s: number, x: number, h: number) => V(x, h, 0).applyMatrix4(onTrack(s, PT, landAt(s, PT), 0, false)); for (let s = Math.ceil(c0 / 48) * 48; s < c1; s += 48) { const m = onTrack(s, PT, landAt(s, PT), 0, false).multiply(xf(0, 0, 0, 0, 0, (noise2(s, 3) - 0.5) * 0.06)); b.cyl('solid', 0.13, 0.19, 9.8, 7, { m: m.clone().multiply(xf(0, 4.7, 0)), color: C('#2f3a5c') }); for (const [h, w] of [[9, 2.4], [8.1, 1.8]]) { S(w, 0.14, 0.13, m.clone().multiply(xf(0, h, 0)), '#2f3a5c'); for (const x of [-1, 1]) S(0.1, 0.2, 0.1, m.clone().multiply(xf((x * w) / 2.2, h + 0.16, 0)), '#cfd9ea'); } b.cyl('solid', 0.21, 0.21, 0.66, 8, { m: m.clone().multiply(xf(-0.34, 7.1, 0)), color: C('#7f8db0') });
-      if (s + 48 < K.LENGTH - 20) for (const [h, w] of [[9.24, 2.4], [8.34, 1.8]]) for (const x of [-1, 1]) { const A = head(s, (x * w) / 2.2, h), B = head(s + 48, (x * w) / 2.2, h); let pv = A; for (let i = 1; i <= 6; i++) { const k = i / 6, c = A.clone().lerp(B, k); c.y -= Math.sin(k * Math.PI) * 1.05; b.bar('solid', pv, c, 0.018, 3, { color: wire }); pv = c; } } }
-    b.meshes(mats, g, { cast: (k) => k === 'solid', receive: true });
-  }
-  torii(scene, mats); const yard = obstacleYard(scene, mats, clock); yard.relay(sim.obs);
-  const ring = bay(scene, mats, P, tint, r);
-  const NOREF = new Set(['road', 'paint', 'sea']); scene.traverse((o) => { const m = o as T.InstancedMesh; if (!m.isMesh || NOREF.has(m.name) || m.geometry === TUFT || (m.isInstancedMesh && m.parent !== chunks.find((c) => c.g === m.parent)?.g)) return; m.layers.enable(1); }); // groves pick their own mirror stand-in
-  for (const c of chunks) freeze(c.g);
-  return {
-    obstacles: yard.obstacles, blob: softBlob(), leafT: leafTex(), relay: yard.relay,
-    near(s, range) { const hid = chunks.filter((c) => c.g.visible && c.s > s + range); for (const c of hid) c.g.visible = false; return () => { for (const c of hid) c.g.visible = true; }; },
-    update(_dt, cam, s) {
-      const view = Math.max(q.view, 520); for (const c of chunks) c.g.visible = c.s + CH > s - 45 && c.s < s + view; ring.position.set(cam.x, 0, cam.z);
-      U.lawn.value = q.lawn; for (const l of lawns) l.m.visible = l.s + CH > s - 12 && l.s < s + q.lawn; for (const h of hedges) { const near = h.s + CH > s - 20 && h.s < s + 60; h.m.geometry = near ? bushGeo : bushFar; h.m.castShadow = near && q.tier !== 'lite'; }
-      for (const gv of groves) gv.update(cam, q.lod, Math.min(q.shadowDist, 120), clamp(q.card, 80, 260), q.lod > 60 ? 110 : 35); yard.update(s);
-    },
-  };
+    W.poles(b, c0, c1, 12.4, { wood: '#2f3a5c', cap: '#cfd9ea', wire: '#28304a', tank: '#7f8db0' }); // always between you and the bay
+  });
+  torii(scene, mats); bay(scene, mats, P, r); return W.done(sim, clock, W.ridges((i, k, N) => { const an = (k / N) * 6.2832, x = Math.cos(an) * (2.2 + i) + 30 * i + 50, y = Math.sin(an) * (2.2 + i) + 50; return 26 + i * 34 + Math.pow(fbm(x, y, 4), 1.7) * (130 + i * 105); }), () => 0);
 }
 /** The finish: a red shrine gate over the road, with a chequered line. */
 function torii(scene: T.Scene, mats: Record<string, T.Material>) {
@@ -112,15 +66,12 @@ function torii(scene: T.Scene, mats: Record<string, T.Material>) {
   for (let i = 0; i < 30; i++) for (let j = 0; j < 3; j++) b.add('paint', new T.PlaneGeometry(0.5, 0.5).rotateX(-Math.PI / 2), { m: at(-7.25 + i * 0.5, 0.055, j * 0.5 - 0.5), color: C((i + j) % 2 ? '#f3f3f0' : '#2b2e3d') });
   const g = new T.Group(); b.meshes(mats, g); scene.add(g);
 }
-/** Sea, islands, boats, and hazy ridges that stay on the horizon wherever you are. */
-function bay(scene: T.Scene, mats: Record<string, T.Material>, P: Paint, tint: (g: T.BufferGeometry, f: (x: number, y: number, z: number, ny: number, i: number) => T.Color) => T.BufferGeometry, r: () => number) {
+/** Sea, islands and boats. */
+function bay(scene: T.Scene, mats: Record<string, T.Material>, P: Paint, r: () => number) {
   const end = K.centre(K.LENGTH), b = new Batch(), sea = C(P.sea), c = new T.Color(); b.add('sea', new T.PlaneGeometry(9000, 9000, 6, 6).rotateX(-Math.PI / 2), { m: xf(0, 0, end.z / 2), color: sea });
   const isles: [number, number, number, number][] = []; for (let n = 0; n < 60 && isles.length < 9; n++) { const s = 100 + r() * 2300, t = 270 + r() * 620, R = 45 + r() * 95, p = K.place(s, t, 0, V()), q = K.nearest(p.x, p.z); if (q.d < R + 150 || isles.some((i) => Math.hypot(i[0] - p.x, i[1] - p.z) < R + i[2] + 60)) continue; isles.push([p.x, p.z, R, 14 + r() * 34]); }
   for (const [x, z, R, h] of isles) b.add('ground', tint(surface(20, 6, (u, v, p) => { const an = u * 6.2832, k = 1 - v, w = R * k * (0.82 + 0.3 * noise2(Math.cos(an) * 1.6 + x + 9000, Math.sin(an) * 1.6 + z + 9000)); p.set(x + Math.cos(an) * w, -2 + (h + 2) * Math.pow(1 - k * k, 0.8) * (0.8 + 0.35 * noise2(x + w * 0.03 + 900, an * 2 + 40)), z + Math.sin(an) * w * 0.8); }), (_x, y) => c.copy(C(P.sand)).lerp(C(P.trees[1]), smooth(2, 4.5, y)).lerp(C(P.grass), smooth(h * 0.6, h * 0.95, y) * 0.7)));
   { const [x, z, , h] = isles[0] ?? [500, -900, 0, 4]; for (let i = 0; i < 4; i++) b.cyl('solid', 2.5 - i * 0.24, 2.74 - i * 0.24, 5, 12, { m: xf(x, h + 1 + i * 5, z), color: C(i % 2 ? '#e2492f' : '#f6f6f2') }); b.cyl('solid', 2.6, 2.6, 0.5, 12, { m: xf(x, h + 18.7, z), color: C('#39415f') }); b.cyl('solid', 1.2, 1.2, 2.4, 10, { m: xf(x, h + 20, z), color: C('#ffe9a8') }); b.add('solid', new T.ConeGeometry(1.8, 1.9, 12), { m: xf(x, h + 22, z), color: C('#e2492f') }); }
   for (let i = 0; i < 12; i++) { const p = K.place(120 + i * 195 + r() * 80, 170 + r() * 190, 0, V()), m = xf(p.x, 0, p.z, r() * 6.28, 0, 0, 1.5), q = K.nearest(p.x, p.z); if (q.d < 145 || isles.some((k) => Math.hypot(k[0] - p.x, k[1] - p.z) < k[2] + 25)) continue; b.box('solid', 1.7, 0.9, 6, { m: m.clone().multiply(xf(0, 0.4, 0)), color: C('#f6f3ea') }); b.box('solid', 1.74, 0.25, 6.05, { m: m.clone().multiply(xf(0, 0.7, 0)), color: C(['#d8382a', '#2f63b8', '#e79a2c'][i % 3]) }); b.cyl('solid', 0.06, 0.06, 8, 5, { m: m.clone().multiply(xf(0, 4.6, 0.4)), color: C('#4b3a36') }); for (const [w, h, z] of [[2.9, 6.6, -1.2], [2, 5.2, 1.5]]) for (const f of [0, Math.PI]) { const sh = new T.Shape([new T.Vector2(0, 0), new T.Vector2(w, 0), new T.Vector2(0, h)]), g = new T.ShapeGeometry(sh); g.rotateY(z < 0 ? Math.PI / 2 : -Math.PI / 2); if (f) { const ix = g.index!; for (let k = 0; k < ix.count; k += 3) { const t = ix.getX(k); ix.setX(k, ix.getX(k + 1)); ix.setX(k + 1, t); } g.computeVertexNormals(); } b.add('solid', g, { m: m.clone().multiply(xf(0, 1.2, z < 0 ? 0.2 : 0.6)), color: C('#fbf8f0') }); } }
   const g = new T.Group(); g.name = 'bay'; b.meshes(mats, g, { cast: () => false, receive: false }); scene.add(g);
-  const hb = new Batch(), up = V(0, 1); P.ridge.forEach(([lo, hi], i) => { const R = 1500 + i * 380, N = 150, A = C(lo), B = C(hi), h = (k: number) => { const an = (k / N) * 6.2832, x = Math.cos(an) * (2.2 + i) + 30 * i + 50, y = Math.sin(an) * (2.2 + i) + 50; return 26 + i * 34 + Math.pow(fbm(x, y, 4), 1.7) * (130 + i * 105); }; hb.add('r', tint(surface(N, 3, (u, v, p) => { const k = Math.round(u * N) % N, an = -(k / N) * 6.2832, y = [-30, 4, 0.6 * h(k), h(k)][Math.round(v * 3)]; p.set(Math.cos(an) * R, y, Math.sin(an) * R); }), (_x, _y, _z, _n, k) => { const v = Math.floor(k / (N + 1)); return c.copy(B).lerp(A, v / 3); })); }); void up;
-  const rm = new T.MeshBasicMaterial({ vertexColors: true, fog: false, side: T.DoubleSide }); rm.onBeforeCompile = (s) => { Object.assign(s.uniforms, LOOK); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${LOOK_GLSL}`).replace('#include <opaque_fragment>', 'outgoingLight=onScreen(outgoingLight);\n#include <opaque_fragment>'); }; rm.customProgramCacheKey = () => 'ridge';
-  const ring = new T.Mesh(hb.merged().get('r')!, rm); ring.frustumCulled = false; ring.name = 'ridges'; scene.add(ring); return ring;
 }

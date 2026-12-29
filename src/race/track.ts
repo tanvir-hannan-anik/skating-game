@@ -9,16 +9,23 @@ const CALM0 = BRIDGE0 - 180, CALM1 = BRIDGE0 - 30, HILL = BRIDGE0 - 40;
 export const LANES = [-5.5, -1.95, 1.95, 5.5];
 const DS = 2, N = LENGTH / DS + 60, S0 = -60;
 
-/** Two roads share one length, so scores and race times compare. `hill`: city, forest, town, steel bridge. `coast`: grassy headlands above the sea, drawn cel-shaded and light enough for any phone. */
+/** All roads share one length and drop, so scores and race times compare. `hill`: city, forest, town, steel bridge. `coast`: grassy headlands above the sea. `mesa`: Monument Valley. `riyadh`: dunes, then the city. */
 export type { RoadId } from '../../shared/settings';
 import type { RoadId } from '../../shared/settings';
 export let road: RoadId = 'hill';
+/** Where the desert highway enters Riyadh. */
+export const GATE = 900;
 const headingAt = (s: number) => {
+  if (road === 'mesa') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.44 * Math.sin(s / 215 + 0.6) + 0.25 * Math.sin(s / 78 + 1));
+  if (road === 'riyadh') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.48 * Math.sin(s / 190 + 2) + 0.24 * Math.sin(s / 84));
   if (road === 'coast') return smooth(40, 220, s) * (1 - smooth(2150, 2290, s)) * (0.6 * Math.sin(s / 163 + 0.4) + 0.34 * Math.sin(s / 77 + 2.2)) - 0.95 * smooth(2430, 2600, s);
   const w = smooth(40, 240, s) * (1 - smooth(CALM0, CALM1, s));
   return w * (0.62 * Math.sin(s / 150) + 0.3 * Math.sin(s / 71 + 1.3));
 };
+/** The hill without its rollers. */
+const trend = (s: number) => { const k = clamp(s / 2230); return lerp(76, 15, k * k * (3 - 2 * k) * 0.5 + k * 0.5); };
 const elevAt = (s: number) => {
+  if (road === 'mesa' || road === 'riyadh') return trend(s) + smooth(60, 200, s) * (1 - (road === 'mesa' ? smooth(2100, 2260, s) : smooth(GATE - 260, GATE - 20, s))) * (1.9 * Math.sin(s / 74) + 0.5 * Math.sin(s / 33));
   if (road === 'coast') { const k = clamp(s / 2230); return lerp(76, 15, k * k * (3 - 2 * k) * 0.5 + k * 0.5) + smooth(60, 200, s) * (1 - smooth(2100, 2260, s)) * (1.9 * Math.sin(s / 82) + 0.6 * Math.sin(s / 37)); }
   const w = smooth(60, 200, s) * (1 - smooth(CALM0, HILL, s));
   const k = clamp(s / HILL);
@@ -33,6 +40,8 @@ function trace() {
 trace();
 /** Everything in this module describes the chosen road from here on. Call it before building a race. */
 export function setRoad(r: RoadId) { if (r === road) return; road = r; trace(); }
+/** Height of the open country at world z, for the desert roads: it falls with the hill, a little below the road. */
+export function plain(z: number) { let a = 0, b = N; while (b - a > 1) { const m = (a + b) >> 1; if (Z[m] > z) a = m; else b = m; } const s = S0 + a * DS + (Z[a] - z > 0 ? Math.min(DS, Z[a] - z) : 0); return trend(s) - (road === 'riyadh' ? lerp(4.5, 2.2, smooth(GATE - 200, GATE + 60, s)) : 4.5); }
 export interface P3 { x: number; y: number; z: number }
 export const heading = headingAt;
 export const slope = (s: number) => (elevAt(s + 1) - elevAt(s - 1)) / 2;
@@ -52,17 +61,22 @@ export function place<T extends P3>(s: number, t: number, h: number, out: T): T 
 /** where the distant landmark bridge leaves the near shore */
 export const HEAD = { x: 330, z: -1010 };
 export type Zone = 'city' | 'forest' | 'town' | 'bridge';
-export const zoneAt = (s: number): Zone => (road === 'coast' ? 'forest' : s < CITY ? 'city' : s < TOWN0 ? 'forest' : s < TOWN1 ? 'town' : s < BRIDGE0 - 10 ? 'forest' : s < BRIDGE1 + 10 ? 'bridge' : 'town');
+export const zoneAt = (s: number): Zone => (road === 'riyadh' ? (s < GATE ? 'forest' : 'city') : road !== 'hill' ? 'forest' : s < CITY ? 'city' : s < TOWN0 ? 'forest' : s < TOWN1 ? 'town' : s < BRIDGE0 - 10 ? 'forest' : s < BRIDGE1 + 10 ? 'bridge' : 'town');
 /** Stretches of the coast road with a guard rail on the seaward side: the outsides of right-to-left bends. */
-export const railed = (s: number) => road === 'hill' || (s > 90 && s < 2140 && curvature(s) < -0.0026);
+export const railed = (s: number) => road === 'hill' || (road === 'coast' && s > 90 && s < 2140 && curvature(s) < -0.0026);
 /** How far from the centre line a rider can go. */
-export const reach = (s: number, side: number) => (zoneAt(s) === 'bridge' ? 7.1 : hasWalk(s) ? WALK - 0.25 : road === 'coast' ? (side > 0 && railed(s) ? 8.15 : 10.3) : side > 0 ? 8.15 : 11);
+export const reach = (s: number, side: number) => (zoneAt(s) === 'bridge' ? 7.1 : hasWalk(s) ? WALK - 0.25 : road !== 'hill' ? (side > 0 && railed(s) ? 8.15 : 10.3) : side > 0 ? 8.15 : 11);
 /** 0..1 how built-up the surroundings are (smooth, for terrain). */
 export const urban = (s: number) => Math.max(1 - smooth(CITY - 10, CITY + 80, s), smooth(TOWN0 - 60, TOWN0 + 30, s) * (1 - smooth(TOWN1 - 30, TOWN1 + 50, s)), smooth(BRIDGE1, BRIDGE1 + 60, s));
 export const hasWalk = (s: number) => { const z = zoneAt(s); return z === 'city' || z === 'town'; };
 
 /** Terrain height relative to the road centre, for |t| beyond the paved width. */
 export function terrain(s: number, t: number, x: number, z: number) {
+  if (road === 'mesa' || road === 'riyadh') {
+    const a = Math.abs(t), y = elevAt(s), g = plain(z) - y, n = fbm(x * 0.013 + 4, z * 0.013 + 60, 3) - 0.5, city = road === 'riyadh' ? smooth(GATE - 90, GATE - 10, s) : 0;
+    const dune = road === 'riyadh' ? Math.pow(Math.max(0, fbm(x * 0.011 + 30, z * 0.017 + 70, 3) - 0.42), 1.2) * (t < 0 ? 62 : 34) : Math.max(0, n) * 16, wild = lerp(smooth(9.5, 26, a) * (n * 5 + dune), g + 0.6 + dune * (1 - smooth(74, 99, a)), smooth(26, 92, a));
+    return Math.max(lerp(wild, lerp(0.12, g + 0.5, smooth(62, 99, a)), city), g + 0.35);
+  }
   if (road === 'coast') { // mounds inland that dip now and then to let the bay through, a grassy shelf and then the shore on the other side
     const a = Math.abs(t), y = elevAt(s), n = fbm(x * 0.016 + 4, z * 0.016, 3) - 0.5, open = smooth(0.4, 0.66, noise2(s * 0.0075 + 3.7, 1.9));
     if (t < 0) return smooth(9.5, 34, a) * lerp(5.5, -1.5, open) + smooth(24, 105, a) * lerp(34, -(y + 6), open) + n * 13 * smooth(12, 46, a);

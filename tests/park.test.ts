@@ -38,6 +38,25 @@ describe('riding', () => {
     const b = sk(-14, 4.8, E, 6); let f = false; run(b, 2, (t) => ({ jump: t < 0.45, flip: b.mode === 'air' && b.vel.y < -3.6 }), () => (f ||= b.mode === 'bail')); expect(f).toBe(true);
   });
 });
+describe('metal rails are solid', () => {
+  // ride straight at the middle and the quarter points of every rail, from both sides, at three speeds
+  const through = (id: string, go: (s: ParkSkater, sec: number) => void, lift = 0) => {
+    const W = new ParkWorld(new ParkLayout(id as any)), out: string[] = []; let tried = 0;
+    for (const r of W.layout.rails) if (r.kind === 'rail') for (const f of [0.25, 0.5, 0.75]) for (const sd of [-1, 1]) for (const v of [3, 7, 13]) {
+      const { p, dir } = W.layout.at(r, r.total * f), n = new T.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(sd), g = W.cast(p.clone().setY(p.y - 0.06), new T.Vector3(0, -1, 0), 4); if (!g || p.y - g.point.y < 0.2) continue;
+      const from = p.clone().addScaledVector(n, 1.1), s = new ParkSkater(W, 0, 0, 0), h = W.cast(from.clone().setY(p.y + 0.3), new T.Vector3(0, -1, 0), 4); if (!h || Math.abs(h.point.y - g.point.y) > 0.25 || h.n.y < 0.9) continue;
+      s.pos.copy(h.point).setY(h.point.y + lift); s.up.copy(h.n); s.fwd.copy(n).negate(); s.fwd.addScaledVector(s.up, -s.fwd.dot(s.up)).normalize(); s.v = v; if (lift) { s.mode = 'air'; s.vel.copy(s.fwd).multiplyScalar(v); } tried++;
+      let bad = false; for (let i = 0; i < 40; i++) { go(s, 1 / 60); const q = s.pos.clone().sub(p); if (Math.abs(q.dot(dir)) < r.total * 0.2 && q.dot(n) < -0.12 && s.pos.y < p.y - 0.25) bad = true; } if (bad) out.push(`${r.name} ${f} ${sd} v${v}`);
+    } return { out, tried };
+  };
+  it.each(SITES.map((s) => s.id))('%s: rolling into one never goes through', (id) => { const { out, tried } = through(id, (s, d) => s.step(d, N)); expect(tried).toBeGreaterThan(20); expect(out).toEqual([]); });
+  it.each(SITES.map((s) => s.id))('%s: neither does a low hop', (id) => { const { out } = through(id, (s, d) => s.step(d, N), 0.05); expect(out).toEqual([]); });
+  it('a rider who hits one keeps rolling and is not trapped', () => { const s = sk(-2, 11.6, Math.PI, 6); let fell = false; run(s, 1, {}, () => (fell ||= s.mode === 'bail')); expect(fell).toBe(false); const at = s.pos.clone(); run(s, 2.5, (t) => ({ push: true, steer: t < 1.2 ? 1 : 0 })); expect(s.pos.distanceTo(at)).toBeGreaterThan(2); });
+  it('the fences on the high decks hold from every angle and speed, rolling or hopping', () => {
+    const W = new ParkWorld(new ParkLayout('harbor')), out: string[] = []; for (const z0 of [-15.5, -12.7, -10]) for (const a of [-1.1, -0.5, 0, 0.5, 1.1]) for (const v of [2, 7, 13.5]) for (const jump of [false, true]) { const s = new ParkSkater(W, -33.6, z0 - Math.tan(a) * 2.5, E + a); if (s.pos.z < -29 || Math.abs(s.pos.y - LEVEL.mid) > 0.1) continue; s.v = v; for (let t = 0; t < 1.2; t += 1 / 60) { s.step(1 / 60, { ...N, jump: jump && t < 0.12 }); if (s.pos.x > -31 && s.pos.z > -16.4 && s.pos.z < -9 && s.pos.y < LEVEL.mid + 0.9) { out.push(`${z0} ${a} ${v} ${jump}`); break; } } } expect(out).toEqual([]);
+  });
+  it('a full ollie still clears the flat bar', () => { const s = sk(-2, 8.5, Math.PI, 6.5); let far = 0; s.pos.set(-2, 0, 12.2); run(s, 1.6, (t) => ({ jump: t < 0.25 }), () => (far = Math.max(far, s.pos.z))); expect(far).toBeGreaterThan(16.5); });
+});
 describe('fuzz', () => {
   for (const { id, spawn } of SITES) for (const seed of [1, 2, 3]) it(`never escapes ${id} or breaks (seed ${seed})`, () => {
     const s = new ParkSkater(new ParkWorld(new ParkLayout(id)), ...spawn);

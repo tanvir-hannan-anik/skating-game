@@ -1,5 +1,5 @@
-"""Paints the cel-shaded sky panoramas of the coast road (upper hemisphere, sun at u = 0.5).
-Usage: python tools/skypaint/paint.py [clear autumn rain]     needs numpy and Pillow"""
+"""Paints the cel-shaded sky panoramas of the painted roads (upper hemisphere, sun at u = 0.5).
+Usage: python tools/skypaint/paint.py [clear autumn rain mesa-clear mesa-dusk riyadh-clear riyadh-dusk]     needs numpy and Pillow"""
 import sys, numpy as np
 from PIL import Image
 W, H = 3072, 768
@@ -15,6 +15,10 @@ S = {
  'clear':  dict(seed=4, zen='#0b3fae', mid='#1b6fe0', low='#58b2f2', hor='#bfe9f7', lit='#ffffff', half='#dfeafb', shade='#a3bfe9', deep='#7fa3dc', wisp=.85, towers=17, tall=1.0),
  'autumn': dict(seed=11, zen='#2a58a8', mid='#5f93d6', low='#f3c79a', hor='#ffe3b0', lit='#fff6e2', half='#ffdcb4', shade='#d9a9a4', deep='#a98aa8', wisp=.7, towers=14, tall=.8),
  'rain':   dict(seed=23, zen='#5d7188', mid='#7d92a6', low='#a3b5c2', hor='#c4d2d9', lit='#b4c3ce', half='#a7b7c4', shade='#98a9b8', deep='#8a9cae', wisp=0, towers=26, tall=.75),
+ 'mesa-clear':  dict(seed=31, zen='#1257b4', mid='#2f8ade', low='#8fcdf0', hor='#f4e3cf', lit='#ffffff', half='#f3e9ec', shade='#c3bfdc', deep='#a4a4cc', wisp=.6, towers=10, tall=.62),
+ 'mesa-dusk':   dict(seed=37, zen='#3b3a86', mid='#a0588f', low='#f58a4e', hor='#ffd07a', lit='#ffe2b4', half='#ffb083', shade='#d9708a', deep='#8f5590', wisp=.9, towers=11, tall=.7),
+ 'riyadh-clear': dict(seed=43, zen='#3f86c9', mid='#7fb6e0', low='#cfe0e2', hor='#f2e6cc', lit='#ffffff', half='#f6efe4', shade='#dcd8d6', deep='#c8c6cc', wisp=.5, towers=6, tall=.4),
+ 'riyadh-dusk': dict(seed=47, zen='#232a63', mid='#59467f', low='#d9707a', hor='#ffb878', lit='#ffc9a4', half='#ef9a94', shade='#a8648a', deep='#6d4c80', wisp=.6, towers=8, tall=.5),
 }
 def paint(name):
     c = S[name]; rng = np.random.default_rng(c['seed']); e = 1 - (np.arange(H) + .5) / H; col = np.zeros((H, W, 3)); E = e[:, None, None]
@@ -44,7 +48,7 @@ def paint(name):
             k = rng.random() ** .8; half_w = w * (1 - k ** 1.5 * .72); x = cx + rng.normal() * half_w * .5; y = foot - h * k * np.exp(-((x - cx) / (w * .95)) ** 2); r = (.12 + .13 * rng.random()) * w * (1 - k * .35) + 4; gx, gy = np.clip((x - cx) / (w * .62), -1, 1), np.clip(-(foot - y) / h * 1.2 + .25, -1, 1); out.append((x, y, r, z0 + rng.random() * r * .6 - k * 8, foot + 6, gx, gy))
             for _ in range(9): a = -rng.random() * 3.3 + .1; q = r * (.22 + .22 * rng.random()); out.append((x + np.cos(a) * r * .88, y + np.sin(a) * r * .88, q, z0 + r * .35 + q * .3, foot + 6, gx, gy))
         return out
-    far = [b for i in range(30) for b in heap(i / 30 * W + rng.normal() * 30, H * .955, 60 + rng.random() * 60, 26 + 40 * rng.random(), 9)]; layer(far, .55, 0)
+    far = [b for i in range(30) for b in heap(i / 30 * W + rng.normal() * 30, H * .955, 60 + rng.random() * 60, 26 + 40 * rng.random(), 9)] if c['towers'] > 9 else []; far and layer(far, .55, 0)
     n = c['towers']; big = []
     for i in range(n):
         s = rng.random(); big += heap((i + .5 + rng.normal() * .22) / n * W, H * (.955 - .015 * s), 105 + 115 * s, (95 + 250 * rng.random() ** 1.4) * c['tall'], int(30 + 30 * s), i * .01)
@@ -53,5 +57,5 @@ def paint(name):
     else:                                                    # a ribbed ceiling
         r = fbm(W, H, 12, 9, rng, 5); q = st(.46, .5, r)[..., None] * st(.3, .55, E); col += (shade - col) * q * .55; q = st(.58, .62, r)[..., None] * st(.3, .55, E); col += (lit - col) * q * .5
     col += (hexc(c['hor']) - col) * (1 - st(.0, .06, E)) * .8
-    im = Image.fromarray((np.clip(col, 0, 1) * 255 + .5).astype('uint8')); im.save(f'public/assets/sky/coast-{name}.webp', quality=84, method=6); print(name, im.size); return im
+    im = Image.fromarray((np.clip(col, 0, 1) * 255 + .5).astype('uint8')); im.save(f'public/assets/sky/{name if '-' in name else 'coast-' + name}.webp', quality=84, method=6); print(name, im.size); return im
 for n in (sys.argv[1:] or S): paint(n)

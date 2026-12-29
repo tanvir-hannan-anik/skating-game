@@ -42,13 +42,18 @@ export class ParkMode implements Mode {
     [[...m.site.roam[5], 0.5], [...m.site.roam[1], 1.4]].slice(0, others.length).forEach(([x, z, y], i) => m.npc.push({ k: new ParkSkater(m.world, x, z, y), rig: rigs[i + 1], pose: restPose(), q: new T.Quaternion(), aim: i * 5, t: 0, hold: 0 })); m.sync(1); m.cam(1, true); return m;
   }
   start() { this.player.spawn(...this.site.spawn); this.player.score = this.player.best = 0; this.player.combo = []; this.player.comboPts = 0; this.time = this.secs; this.phase = 'play'; this.yaw = this.site.spawn[2]; this.cam(1, true); }
+  /** Skaters do not pass through each other: the slower one is nudged aside, the player only loses a little speed. */
+  private crowd() {
+    const all = this.phase === 'attract' ? this.npc.map((n) => n.k) : [this.player, ...this.npc.map((n) => n.k)];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const a = all[i], b = all[j], d = V(b.pos.x - a.pos.x, 0, b.pos.z - a.pos.z), L = d.length(); if (L > 0.72 || Math.abs(a.pos.y - b.pos.y) > 1.3 || a.mode === 'bail' || b.mode === 'bail') continue; if (L < 1e-3) d.set(1, 0, 0); d.normalize(); if (a.fwd.dot(d) * a.v - b.fwd.dot(d) * b.v < 0.2) continue; const push = Math.max(2.2, a.speed * 0.7); b.shove(d, push); if (a === this.player) a.v *= 0.85; else a.shove(d.clone().negate(), 2); }
+  }
   private brain(n: Npc, dt: number): PkInput {
     const k = n.k, roam = this.site.roam, [tx, tz] = roam[n.aim % roam.length], d = V(tx - k.pos.x, 0, tz - k.pos.z); n.t += dt; if (d.length() < 3.5 || n.t > 9) { n.aim = Math.floor(Math.random() * roam.length); n.t = 0; } d.normalize(); const f = V(k.fwd.x, 0, k.fwd.z).normalize(), cr = f.z * d.x - f.x * d.z, dot = f.dot(d); n.hold -= dt; if (k.mode === 'ground' && n.hold < -2.4 && k.v > 4 && Math.random() < dt * 0.7) n.hold = 0.3;
     return { ...NO, steer: k.mode === 'ground' ? clamp(-(dot < 0 ? Math.sign(cr || 1) : cr) * 1.3, -1, 1) : 0, push: k.v < 6.5, jump: n.hold > 0, flip: k.mode === 'air' && k.airT < 0.1 && k.vel.y > 3.6 && Math.random() < 0.1 };
   }
   update(dt: number, input: Input) {
     const n = input.now, p = this.player, on = this.phase === 'play', base: PkInput = on ? { steer: n.steer, push: n.push, brake: n.brake, jump: n.jump, flip: input.pressed.has('flip'), shuv: input.pressed.has('shuv'), grab: n.grab } : this.phase === 'done' ? { ...NO, brake: p.up.y > 0.97 } : NO; if (this.phase === 'done') { this.endT += dt; if (this.endT > 1 && (['jump', 'flip', 'shuv', 'grab'].some((k) => input.pressed.has(k)))) this.nextMove(); }
-    const sub = Math.max(1, Math.ceil(dt / 0.0168)); for (let i = 0; i < sub; i++) { const h = dt / sub; if (this.phase !== 'attract') { p.step(h, i ? { ...base, flip: false, shuv: false } : base); this.events(p, true); } for (const c of this.npc) { c.k.step(h, this.brain(c, h)); this.events(c.k, false); } }
+    const sub = Math.max(1, Math.ceil(dt / 0.0168)); for (let i = 0; i < sub; i++) { const h = dt / sub; if (this.phase !== 'attract') { p.step(h, i ? { ...base, flip: false, shuv: false } : base); this.events(p, true); } for (const c of this.npc) { c.k.step(h, this.brain(c, h)); this.events(c.k, false); } this.crowd(); }
     if (on && this.timed && dt > 0) { const was = this.time; this.time = Math.max(0, this.time - dt); if (this.time < 10 && Math.ceil(was) !== Math.ceil(this.time)) { this.snd.beep(false); this.onEvent?.({ t: 'count', n: Math.ceil(this.time) }); } if (this.time <= 0 && p.mode === 'ground') { p.bank(); this.events(p, true); this.phase = 'done'; this.endT = 0; this.move = -1; this.snd.good(); this.onEvent?.({ t: 'done' }); } }
     this.sync(dt); this.cam(dt); this.snd.layers(on ? p.speed : 0, p.mode === 'ground', p.mode === 'grind', false, this.look.rain, 0);
   }

@@ -115,3 +115,9 @@ input.name { flex: 1; min-width: 0; padding: 11px 14px; border-radius: 8px; bord
 .sale { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 6px; background: var(--gold); color: var(--ink); font-weight: 700; white-space: nowrap; } .closetcard .sale { margin-top: 5px; padding: 2px 9px; font-size: 15px; } .closetcard .sale b { display: inline; font: inherit; } .menu { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 760px) { .sites.two2 { grid-template-columns: 1fr; } .two2 .sitecard { aspect-ratio: auto; height: 150px; } }
 @media (max-height: 540px) and (orientation: landscape) { .two2 .sitecard { height: 150px; } }
+/* the title never covers the buttons above it, however low the window is */
+.menu header { position: relative; z-index: 2; } .menu .main { align-self: safe center; } .menu h1 { font-size: clamp(56px, min(12.6vw, 15.5vh), 186px); pointer-events: none; } .menu .lede { max-width: 44ch; }
+.over { grid-template-columns: minmax(0, 1fr); } .over > .panel { min-width: 0; } .panel form.row { min-width: 0; } .panel form.row .btn { flex: none; }
+/* four roads: two by two everywhere */
+.sites.two2 { grid-template-columns: 1fr 1fr; } @media (max-width: 760px) { .two2 .sitecard { height: 176px; } .two2 .sitecard b { font-size: 23px; } .two2 .sitecard small { font-size: 13.5px; } } @media (max-height: 540px) and (orientation: landscape) { .two2 .sitecard { height: 104px; } .menu h1 { font-size: 62px; } }
+@media (max-height: 640px) and (min-width: 761px) { .sites.two2 { grid-template-columns: repeat(4, 1fr); } }

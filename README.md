@@ -32,7 +32,7 @@ Riders carry their own light and are shown in fixed on-screen colours: `src/core
 
 ## Roads
 
-`src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route. Bridge hill is built by `scenery.ts`; Sky coast by `coast.ts` in cel shading (`src/core/toon.ts`): vertex colours, no ground textures, few draw calls, so it is the default for new players and the lightest thing to run. Its skies are painted by `tools/skypaint/paint.py`. Both roads have the same length. Online the host picks the road in the lobby.
+`src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route; all have the same length and drop, so scores compare. Bridge hill is built by `scenery.ts`. Sky coast (`coast.ts`), Red valley (`mesa.ts`, Monument Valley) and Riyadh highway (`riyadh.ts`, dunes then the city) are cel-shaded and share one workshop, `cel.ts`: vertex colours, no ground textures, few draw calls, light enough for weak phones. Their skies are painted by `tools/skypaint/paint.py`, their light is in `weather.ts`. To add a road: an id in `ROAD_IDS`, a heading, height and terrain in `track.ts`, looks in `ROAD_LOOKS`, a builder in `BUILD` (`mode.ts`), and `road-<id>.webp`. Online the host picks the road in the lobby. Cones tip over when hit (`tumble.ts`) and barely slow the rider.
 
 ## Background downloads
 
@@ -51,6 +51,8 @@ The host makes a room and shares `/?room=CODE`; opening that link joins it. `wor
 Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). Deck graphics are painted in code (`deckart.ts`, also the shop thumbnails) and premium boards leave a trail (`trail.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them, add recoloured versions, and set prices and discounts without a deploy: `shared/prices.ts` holds the rules (the bigger of the item's discount and the store-wide sale applies, the starter rider stays free, and what a player already wears stays theirs). New garments come from `tools/charlab/roster.ts` (see below).
 
 ## Stadiums
+
+Metal rails stop riders who roll into them from the side (`ParkWorld.bar`); they are kept out of the ground mesh so that wheels never land on one by accident.
 
 `src/park/sites.ts` lists them, `layout.ts` builds each one's ramps, collision and grind lines, `scenery.ts` its surroundings. In the air riders square up to the landing by themselves; a rough landing or a knock is a stumble (`save`), and only an upside-down board, a huge drop or a full-speed wall is a fall.
 

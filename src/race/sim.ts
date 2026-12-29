@@ -9,13 +9,13 @@ export interface Skater {
   trick: number; trickDone: boolean; coins: number; style: number; finish: number; lane: number; skill: number; think: number; bailDir: number; bumpT: number; /** wind-up before a jump leaves the ground, -1 when idle */ load: number; /** a jump pressed just before landing still counts */ buf: number;
 }
 export type ObKind = 'plank' | 'barrier' | 'kicker' | 'tree' | 'lamp' | 'rock' | 'cone' | 'planter';
-export interface Obstacle { kind: ObKind; s: number; x: number; hl: number; hw: number; h: number; hit?: number }
+export interface Obstacle { kind: ObKind; s: number; x: number; hl: number; hw: number; h: number; hit?: number; /** how it was struck: rider speed, and which side it flies to */ by?: { v: number; side: number } }
 export interface Coin { s: number; x: number; h: number; got: number }
 export type CarKind = 'sedan' | 'hatch' | 'suv' | 'van' | 'pickup' | 'taxi' | 'bus';
 export interface Car { kind: CarKind; s: number; x: number; lane: number; v: number; vt: number; dir: 1 | -1; hl: number; hw: number; h: number; brake: boolean; blink: number; near: boolean; color: number }
 export type Ev =
   | { t: 'coin'; i: number; id: number } | { t: 'jump' | 'push' | 'curb' | 'rail'; id: number } | { t: 'land'; id: number; k: number }
-  | { t: 'bail'; id: number; by: string } | { t: 'plank'; id: number } | { t: 'near' | 'trick' | 'slide'; id: number; pts: number; text: string }
+  | { t: 'bail'; id: number; by: string } | { t: 'plank' | 'cone'; id: number } | { t: 'near' | 'trick' | 'slide'; id: number; pts: number; text: string }
   | { t: 'pass'; id: number; who: number; pts: number } | { t: 'horn'; i: number } | { t: 'finish'; id: number; place: number };
 
 const G = 9.81, VMAX = 30, LOAD = 0.06;
@@ -201,7 +201,7 @@ export class RaceSim {
         }
         if (Math.abs(ds) > o.hl + 0.32 || k.h > o.h) continue;
         if (o.kind === 'plank') { if (k.state === 'ride' && k.bumpT <= 0) { k.v *= 0.93; k.bumpT = 0.25; k.h += 0.1; this.ev.push({ t: 'plank', id: k.id }); o.hit = this.time; } continue; }
-        if (o.kind === 'cone') { if (!o.hit) { o.hit = this.time || 0.001; k.v *= 0.94; this.ev.push({ t: 'plank', id: k.id }); } continue; }
+        if (o.kind === 'cone') { if (!o.hit) { o.hit = this.time || 0.001; o.by = { v: k.v, side: dx }; k.v *= 0.985; this.ev.push({ t: 'cone', id: k.id }); } continue; }
         if (o.kind === 'barrier' && k.h > o.h * 0.72) continue; // clipped the top, let it go
         this.bail(k, o.kind); if (o.kind === 'barrier') o.hit = this.time;
       }

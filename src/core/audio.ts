@@ -46,6 +46,7 @@ export class Sound {
   coin(n = 0) { const p = 1 + (n % 8) * 0.06; this.tone(1180 * p, 0.12, 0.16, 0, 'triangle'); this.tone(1770 * p, 0.28, 0.14, 0.06, 'triangle'); }
   splash(k = 1) { this.hit(0.42, 1300, 1.1 * k, 'bandpass', 0.4); this.hit(0.25, 420, 0.8 * k, 'lowpass'); }
   crash() { this.hit(0.4, 260, 1.8, 'lowpass'); this.tone(120, 0.3, 0.6, 0, 'square', 40); }
+  /** hollow plastic */ cone() { this.hit(0.06, 300, 0.7); this.hit(0.05, 900, 0.25); }
   knock() { this.hit(0.09, 700, 1.0); }
   horn() { this.tone(392, 0.4, 0.1, 0, 'sawtooth'); this.tone(494, 0.4, 0.1, 0, 'sawtooth'); }
   beep(hi = false) { this.tone(hi ? 880 : 440, hi ? 0.5 : 0.16, 0.22, 0, 'square'); }

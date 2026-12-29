@@ -1,3 +1,4 @@
+import { whereIs } from './city/names';
 import './core/compat';
 import type { RoomView } from '../shared/protocol';
 import { DEFAULTS, cleanRoad, cleanSettings, type RoadId, type Settings } from '../shared/settings';
@@ -140,7 +141,7 @@ function frame(dt: number) {
   input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0; if ((hudT -= dt) > 0) return; hudT = 0.05; // twenty readouts a second are plenty, and page layout is not free on slow phones
  
   if (playing === 'race' && race) { const s = race.sim, p = s.player, o = s.sk.slice(1).sort((a, b) => a.s - b.s), ahead = o.find((k) => k.s > p.s), behind = o.filter((k) => k.s <= p.s).pop(), g = ahead ? `${ahead.name} ${Math.round(ahead.s - p.s)} m ahead` : behind ? `${behind.name} ${Math.round(p.s - behind.s)} m behind` : ''; ui.race({ place: race.place, n: s.sk.length, bend: p.v > 13 && Math.abs(curvature(p.s + p.v * 0.9)) > 0.0052, time: p.finish || s.time, v: p.v, coins: p.coins, style: p.style, gap: s.started ? g : '', s: s.sk.map((k) => k.s) }); }
-  else if (playing === 'city' && city) { const s = city.sim, p = s.p; if (city.phase === 'play') ui.city({ score: s.score, dist: s.dist, v: p.v, coins: s.coins, clock: hourOf(city.hour), sky: city.sky.now.name, lives: REVIVES.length - s.revived }); if (city.phase === 'play') ui.drawMap(s, performance.now() / 1000); }
+  else if (playing === 'city' && city) { const s = city.sim, p = s.p; if (city.phase === 'play') ui.city({ score: s.score, dist: s.dist, v: p.v, coins: s.coins, clock: hourOf(city.hour), sky: `${whereIs(p.x, p.z, p.yaw)} · ${city.sky.now.name}`, lives: REVIVES.length - s.revived }); if (city.phase === 'play') ui.drawMap(s, performance.now() / 1000); }
   else if (playing === 'park' && park) { const p = park.player; ui.park({ score: p.score, time: park.time, v: p.speed, combo: p.combo, pts: p.comboPts }); }
 }
 input.onPause = () => pause(!engine.paused || !playing); input.onRestart = () => { if (playing && !engine.paused) restart(); };

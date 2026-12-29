@@ -44,6 +44,8 @@ Voices: `lines.json` in `tools/citylab` has the script with cues such as `[laugh
 
 `src/ui/photo.ts` is the photo at the end of every mode. Phones get their share sheet; computers copy or save the picture, because websites cannot post a picture to Facebook or Instagram for someone.
 
+Streets are planned on a straight grid (`grid.ts`) and then bent (`warp.ts`). Rules and collisions with walls use the plan; whatever is seen or measured in metres uses the world: `toWorld`, `toPlan`, `pose`. Buildings, roads and street furniture are bent in the vertex shader (`lit`, with matching shadows from `depthOf`); cars and people keep their shape and are placed by `pose` (`rigid: true`). The formula exists twice, in TypeScript and in `WARP_GLSL`: change both. Nothing bends within 62 m of the meeting place, so the opening film fits. `themeOf` gives each quarter its own look, `names.ts` its street names. `CHECK=1` with `tools/citylab/bot.mts` counts cars that overlap.
+
 ## Roads
 
 `src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route; all have the same length and drop, so scores compare. Bridge hill is built by `scenery.ts`. Sky coast (`coast.ts`), Red valley (`mesa.ts`, Monument Valley) and Riyadh highway (`riyadh.ts`, dunes then the city) are cel-shaded and share one workshop, `cel.ts`: vertex colours, no ground textures, few draw calls, light enough for weak phones. Their skies are painted by `tools/skypaint/paint.py`, their light is in `weather.ts`. To add a road: an id in `ROAD_IDS`, a heading, height and terrain in `track.ts`, looks in `ROAD_LOOKS`, a builder in `BUILD` (`mode.ts`), and `road-<id>.webp`. Online the host picks the road in the lobby. Cones tip over when hit (`tumble.ts`) and barely slow the rider.

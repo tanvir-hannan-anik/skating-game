@@ -33,3 +33,6 @@ A fixed set of instanced meshes is refilled as the player moves, so draw calls s
 
 ## Leaderboard
 City scores stay on the device for now (personal best only), so no database change is needed.
+
+## Real-world map (third round)
+Winding streets, five quarters (downtown, old town, market, industrial, garden), blocks cut into uneven houses with alleys, cobbled streets, street names and a map drawn from the real outlines. Traffic does not enter a crossing that is not clear; patrol cars drive the streets round a block, never through it; a falling rider stops at walls and cars; standing still for five seconds means arrest, also in an alley.

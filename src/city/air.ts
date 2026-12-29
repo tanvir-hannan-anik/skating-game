@@ -5,11 +5,17 @@ import type { SunLight } from 'three/examples/jsm/lights/SunLight.js';
 import { SKIES, airAt, flash, sunOf, type Air, type SkyId } from './cycle';
 import type { Assets } from '../core/assets';
 import { P } from './grid';
+import { BEND_GLSL, WARP_GLSL, jac, toPlan, type P2 } from './warp';
 /** Light that belongs to the city itself: lamps, shop glow, lightning and police beacons, evaluated in every surface's shader from the street grid. No real lights, so a street with a hundred lamps costs the same as one with none. */
 /** Random greys, 64 cells square: smooth noise for one texture read instead of four hashes. */
 const grain = (() => { const n = 64, d = new Uint8Array(n * n); let q = 77; for (let i = 0; i < d.length; i++) d[i] = ((q = (q * 16807) % 2147483647) / 2147483647) * 255; const t = new T.DataTexture(d, n, n, T.RedFormat); t.wrapS = t.wrapT = T.RepeatWrapping; t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; return t; })();
-export const CITY = { cGrain: { value: grain }, cNight: { value: 0 }, cFlash: { value: 0 }, cPol: { value: [new T.Vector4(0, -99, 0, 0), new T.Vector4(0, -99, 0, 0)] }, cT: U.time, cRain: { value: 0 }, /** sunlight thrown back by the street and the walls */ cBounce: { value: new T.Vector3() }, cEnv: { value: 1 }, skyMap: SKYU.map, skyRot: SKYU.rot, skyK: SKYU.k };
-export const LAMP_GLSL = `uniform sampler2D cGrain; uniform float cNight,cFlash,cT,cRain; uniform vec4 cPol[2]; uniform vec3 cBounce; uniform float cEnv; varying vec3 vCW; SKYPARS
+export const CITY = { cGrain: { value: grain }, cNight: { value: 0 }, cFlash: { value: 0 }, cPol: { value: [new T.Vector4(0, -99, 0, 0), new T.Vector4(0, -99, 0, 0)] }, cT: U.time, cRain: { value: 0 }, /** sunlight thrown back by the street and the walls */ cBounce: { value: new T.Vector3() }, cEnv: { value: 1 }, cAffA: { value: new T.Vector4() }, cAffJ: { value: new T.Vector4(1, 0, 0, 1) }, skyMap: SKYU.map, skyRot: SKYU.rot, skyK: SKYU.k };
+/** Call once a frame before drawing: lets cars and people find their place on the street plan. Returns the lens on the plan. */
+export function lensAt(e: T.Vector3): P2 { const p = toPlan(e.x, e.z), [a, b, c, d] = jac(p[0], p[1]), q = 1 / (a * d - b * c); CITY.cAffA.value.set(e.x, e.z, p[0], p[1]); CITY.cAffJ.value.set(d * q, -b * q, -c * q, a * q); return p; }
+/** Shadows of bent things have to bend too. One per material, since cut-out leaves need their own. */
+const depths = new WeakMap<T.Material, T.MeshDepthMaterial>();
+export function depthOf(m: T.Material) { let d = depths.get(m); if (!d) { d = new T.MeshDepthMaterial(); d.onBeforeCompile = (s) => { Object.assign(s.uniforms, { cAffA: CITY.cAffA, cAffJ: CITY.cAffJ }); s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${WARP_GLSL}`).replace('#include <project_vertex>', `#include <project_vertex>\n { vec4 cw=vec4(transformed,1.);\n#ifdef USE_INSTANCING\n cw=instanceMatrix*cw;\n#endif\n cw=modelMatrix*cw; cw.xz+=wShift(cw.xz); mvPosition=viewMatrix*cw; gl_Position=projectionMatrix*mvPosition; }`); }; d.customProgramCacheKey = () => 'city-depth'; depths.set(m, d); } return d; }
+export const LAMP_GLSL = `uniform sampler2D cGrain; uniform float cNight,cFlash,cT,cRain; uniform vec4 cPol[2]; uniform vec3 cBounce; uniform float cEnv; varying vec3 vCW,vWW; varying vec4 vJ; ${BEND_GLSL} SKYPARS
 float cH(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float cN(vec2 p){ vec2 i=floor(p),f=p-i; f=f*f*(3.-2.*f); return textureLod(cGrain,(i+f+.5)/64.,0.).r; }
 vec3 neon(float h){ return h<.16?vec3(1.,.2,.3):h<.32?vec3(.35,.75,1.):h<.52?vec3(1.,.6,.28):h<.64?vec3(.7,.45,1.):h<.74?vec3(.35,.95,.8):h<.9?vec3(1.,.86,.66):vec3(.92,.96,1.); }
@@ -28,16 +34,23 @@ vec3 cityLight(vec3 p,vec3 n){ vec3 c=vec3(0.);
 /** Wet surfaces bring their own copy of the sky lookup further down; this only announces it. */
 const LATER = 'vec3 skyAt(vec3 n,float lod);\n';
 /** Adds the city's own light to any lit material. `pre` runs right after the base colour, `post` after everything else. */
-export function lit<M extends T.Material>(m: M, name: string, o: { pre?: string; /** right after the material's own roughness, before rain works on it */ r0?: string; /** the same for the normal */ n0?: string; rough?: string; nor?: string; emi?: string; post?: string; head?: string; vhead?: string; vert?: string; uniforms?: Record<string, { value: any }> } = {}): M {
+export function lit<M extends T.Material>(m: M, name: string, o: { pre?: string; /** right after the material's own roughness, before rain works on it */ r0?: string; /** the same for the normal */ n0?: string; rough?: string; nor?: string; emi?: string; post?: string; head?: string; vhead?: string; vert?: string; /** already placed in the world, like a car or a person; everything else stands on the plan and is bent with its street */ rigid?: boolean; uniforms?: Record<string, { value: any }> } = {}): M {
   const prev = m.onBeforeCompile, was = m.customProgramCacheKey();
   m.onBeforeCompile = (s, r) => {
-    prev?.call(m, s, r); Object.assign(s.uniforms, CITY, o.uniforms); s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vCW; ${o.vhead ?? ''}`).replace('#include <project_vertex>', `#include <project_vertex>\n { vec4 cw=vec4(transformed,1.);
+    prev?.call(m, s, r); Object.assign(s.uniforms, CITY, o.uniforms); s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vCW,vWW; varying vec4 vJ; ${WARP_GLSL} ${BEND_GLSL} ${o.vhead ?? ''}`).replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>\n${o.rigid ? 'vJ=vec4(1.,0.,0.,1.);' : `{ vec4 q0=vec4(position,1.);
+      #ifdef USE_INSTANCING
+      q0=instanceMatrix*q0;
+      #endif
+      vJ=wJac((modelMatrix*q0).xz); transformedNormal=(viewMatrix*vec4(toW(inverseTransformDirection(transformedNormal,viewMatrix)),0.)).xyz; }`}`).replace('#include <project_vertex>', `#include <project_vertex>\n { vec4 cw=vec4(transformed,1.);
       #ifdef USE_INSTANCING
       cw=instanceMatrix*cw;
       #endif
-      vCW=(modelMatrix*cw).xyz; ${o.vert ?? ''} }`);
+      vCW=(modelMatrix*cw).xyz; vWW=vCW; ${o.rigid ? 'vCW.xz=wPlan(vWW.xz);' : 'vWW.xz+=wShift(vCW.xz); mvPosition=viewMatrix*vec4(vWW,1.); gl_Position=projectionMatrix*mvPosition;'} ${o.vert ?? ''} }`).replace('vWP=(modelMatrix*wp).xyz;', 'vWP=vWW;').replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+      #if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+      worldPosition.xyz=vWW;
+      #endif`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${/skyAt\(vec3 n/.test(s.fragmentShader) ? `${LATER}` : ''}${/skyAt\(vec3 n/.test(s.fragmentShader) ? LAMP_GLSL.replace(SKY_GLSL, '') : LAMP_GLSL}\n${o.head ?? ''}`).replace('#include <color_fragment>', `#include <color_fragment>\n${o.pre ?? ''}`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.r0 ?? ''}`).replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.rough ?? ''}`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.n0 ?? ''}\n${o.nor ?? ''}`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emi ?? ''}`)
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n { vec3 wN=inverseTransformDirection(normal,viewMatrix); float sv=skyVis(vCW,wN); ' + ((m as unknown as T.MeshLambertMaterial).isMeshLambertMaterial ? 'reflectedLight.indirectDiffuse+=diffuseColor.rgb*skyAt(normalize(vec3(wN.x,max(wN.y,0.)*.9+.28,wN.z)),5.)*cEnv*(.62+.38*wN.y); ' : '') + 'reflectedLight.indirectDiffuse*=sv; reflectedLight.indirectSpecular*=sv; reflectedLight.indirectDiffuse+=diffuseColor.rgb*(cityLight(vCW,wN)*.62+cBounce*(1.-.45*max(wN.y,0.))*exp(-max(vCW.y,0.)*.03)); }').replace('#include <opaque_fragment>', `${o.post ?? ''}\n#include <opaque_fragment>`);
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n { vec3 wN=inverseTransformDirection(normal,viewMatrix); float sv=skyVis(vCW,wN); ' + ((m as unknown as T.MeshLambertMaterial).isMeshLambertMaterial ? 'reflectedLight.indirectDiffuse+=diffuseColor.rgb*skyAt(normalize(vec3(wN.x,max(wN.y,0.)*.9+.28,wN.z)),5.)*cEnv*(.62+.38*wN.y); ' : '') + 'reflectedLight.indirectDiffuse*=sv; reflectedLight.indirectSpecular*=sv; reflectedLight.indirectDiffuse+=diffuseColor.rgb*(cityLight(vCW,toL(wN))*.62+cBounce*(1.-.45*max(wN.y,0.))*exp(-max(vCW.y,0.)*.03)); }').replace('#include <opaque_fragment>', `${o.post ?? ''}\n#include <opaque_fragment>`).split('cameraPosition-vCW').join('cameraPosition-vWW');
   };
   m.customProgramCacheKey = () => `city:${name}:${was}`; return m;
 }

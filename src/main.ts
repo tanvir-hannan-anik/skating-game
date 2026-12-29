@@ -11,11 +11,14 @@ import { RaceMode } from './race/mode';
 import { RoomClient, type RoomEvent } from './race/net';
 import { curvature } from './race/track';
 import { CHARS, isRider, mergeOutfits, wear, type Outfit } from './skater/wardrobe';
-import { Lobby, finish, joinPanel, quickFit, wardrobe } from './ui/screens';
+import { siteOf } from './park/sites';
+import { PLACE_COINS, coins, earn, parkCoins } from './shop';
+import { closet } from './ui/closet';
+import { Lobby, finish, joinPanel, quickFit } from './ui/screens';
 import { UI, clock } from './ui/ui';
 
 const snd = new Sound(), input = new Input(), canvas = document.getElementById('c') as HTMLCanvasElement, store = localStorage;
-let engine: Engine, race: RaceMode | undefined, park: ParkMode | undefined, playing: GameMode | null = null, timed = true, busy = false, site: Settings = DEFAULTS;
+let parkFit = '', engine: Engine, race: RaceMode | undefined, park: ParkMode | undefined, playing: GameMode | null = null, timed = true, busy = false, site: Settings = DEFAULTS;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const myFit = (): Outfit => { const r = store.getItem('ember.rider'), who = isRider(r) ? r : 'kai'; return wear(who, store.getItem(`ember.fit.${who}`)); };
 const keepFit = (o: Outfit) => { store.setItem('ember.rider', o.rider); store.setItem(`ember.fit.${o.rider}`, o.id); ui.set.fit = o; };
@@ -32,7 +35,7 @@ async function load(kind: GameMode, net?: Grid) {
   busy = true; at = 0; ui.loading(true, 0, 'Waxing up'); engine.paused = false; engine.clear(); race = park = undefined;
   try {
     if (kind === 'race') { const crew = net?.crew ?? solo(); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? crew.map(nameOf), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
-    else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, tick); park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
+    else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, siteOf(store.getItem('ember.site')).id, tick); parkFit = ui.set.fit.id; park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
     ui.loading(false);
   } finally { busy = false; }
 }
@@ -43,7 +46,7 @@ const backdrop = async () => { if (!race || race.online || race.season !== ui.se
 // ---- solo play
 const play = (m: GameMode, t: boolean) => guard(async () => {
   if (busy) return; snd.start(); timed = t;
-  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season) await load('race'); else race.restart(ui.set.difficulty); } else if (!park || park.timed !== t || park.season !== ui.set.season) await load('park');
+  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season) await load('race'); else race.restart(ui.set.difficulty); } else if (!park || park.timed !== t || park.season !== ui.set.season || park.site.id !== siteOf(store.getItem('ember.site')).id || parkFit !== ui.set.fit.id) await load('park');
   const seen = store.getItem('ember.seen'); begin(m); if (!seen) { store.setItem('ember.seen', '1'); engine.paused = true; ui.how(() => { engine.paused = false; }); }
 });
 function begin(m: GameMode) { playing = m; engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); if (m === 'race') race!.start(); else park!.start(); canvas.focus(); void wake(); }
@@ -58,8 +61,9 @@ const toMenu = () => guard(async () => { if (busy) return; stop(); if (park) par
 const season = (x: Season) => guard(async () => { if (busy) return; store.setItem('ember.season', x); await load('race'); ui.menu(); });
 const quality = (t: Gfx) => guard(async () => { const was = playing; engine.setGfx(t); ui.set.gfx = t; if (room) return; await load(was ?? (park ? 'park' : 'race')); if (was) begin(was); else ui.menu(); });
 const dress = () => guard(async () => {
-  if (busy) return; if (!race || race.online) await load('race'); const r = race!; r.restart(ui.set.difficulty); r.phase = 'dress'; r.spin = 0.45;
-  ui.show(wardrobe(ui.set.fit.rider, ui.set.fit, { pick: (o) => void r.dress(o).catch(() => {}), spin: (d) => { r.spin += d; }, click: () => { snd.start(); snd.knock(); }, done: () => { const o = r.crew[0]; keepFit(o); r.names[0] = nameOf(o); r.phase = 'attract'; r.settle(); ui.menu(); } }));
+  if (busy) return; if (!race || race.online) await load('race'); const r = race!; r.restart(ui.set.difficulty); r.phase = 'dress'; r.spin = 0.45; r.low = false;
+  const was = ui.set.fit, wearOut = (o: Outfit) => { keepFit(o); r.names[0] = nameOf(o); r.phase = 'attract'; r.settle(); ui.menu(); };
+  ui.show(closet(was, { pick: (o) => void r.dress(o).catch(() => {}), spin: (d) => { r.spin += d; }, click: () => { snd.start(); snd.knock(); }, bought: () => snd.good(), view: (t) => { r.low = t === 'board'; r.spin = t === 'board' ? 1.25 : 0.45; }, done: (o) => void r.dress(o).catch(() => {}).then(() => wearOut(o)), back: () => void r.dress(was).catch(() => {}).then(() => wearOut(was)) }));
 });
 
 // ---- online rooms
@@ -98,16 +102,17 @@ const startRound = (r: RoomView) => guard(async () => {
 
 // ---- events
 const bailText: Record<string, string> = { traffic: 'Hit traffic', barrier: 'Clipped the barrier', tree: 'Hugged a tree', 'sketchy landing': 'Sketchy landing', wall: 'Into the wall', 'hung up': 'Hung up', 'too high': 'Too much drop', 'over-rotated': 'Over-rotated', 'missed the catch': 'Missed the catch' }, places = ['', 'First place', 'Second place', 'Third place', 'Fourth place'], n0 = (n: number) => n.toLocaleString('en-US');
-const onRace: NonNullable<RaceMode['onEvent']> = (e) => {
+let bonus = 0; const onRace: NonNullable<RaceMode['onEvent']> = (e) => {
   if (playing !== 'race' || !race) return; const net = race.online;
+  if (e.t === 'coin') earn(1); if (e.t === 'finish' && e.id === 0) earn((bonus = PLACE_COINS[race.sim.place(0)] ?? 0));
   if (e.t === 'count') ui.count(e.n > 0 ? String(e.n) : 'Go'); else if (e.t === 'near' || e.t === 'trick' || e.t === 'slide') ui.toast(e.text, `+${e.pts}`);
   else if (e.t === 'pass') ui.toast(`Past ${race.sim.sk[e.who].name}`, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true);
   else if (e.t === 'finish' && e.id === 0) { if (net) { net.room.send({ t: 'fin', round, time: Math.round(race.sim.player.finish * 1000), coins: race.sim.player.coins }); ui.toast('Finished'); } else ui.toast(e.place === 1 ? 'You won' : places[e.place] ?? 'Finished'); }
-  else if (e.t === 'done') { snd.quiet(); if (net) { if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }, () => race?.nextMove()); }
+  else if (e.t === 'done') { snd.quiet(); if (net) { if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)], ['Coins earned', `+${r.coins + bonus} (you have ${n0(coins())})`]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }, () => race?.nextMove()); }
 };
 const onPark: NonNullable<ParkMode['onEvent']> = (e) => {
-  if (playing !== 'park') return; if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true); else if (e.t === 'combo' && e.mult > 1) ui.toast(n0(e.pts), `${e.mult} trick combo`);
-  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); ui.results('park', 'Time up', [['Best combo', n0(p.best)]], p.score, {}, () => park?.nextMove()); }, 3600);
+  if (playing !== 'park') return; if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'save') ui.toast('Saved it'); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true); else if (e.t === 'combo' && e.mult > 1) ui.toast(n0(e.pts), `${e.mult} trick combo`);
+  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); const pay = parkCoins(p.score); earn(pay); ui.results('park', 'Time up', [['Stadium', park!.site.name], ['Best combo', n0(p.best)], ['Coins earned', `+${pay} (you have ${n0(coins())})`]], p.score, {}, () => park?.nextMove()); }, 3600);
 };
 function frame(dt: number) {
   input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0;

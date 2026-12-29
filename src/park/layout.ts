@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Batch, surface, xf, type AddOpts } from '../core/geo';
+import { siteOf, type Site, type SiteId } from './sites';
 
 /** Skatepark design. DOM-free: produces visual geometry, collision geometry and grind lines from the same calls. */
 export interface Rail { pts: T.Vector3[]; len: number[]; total: number; kind: 'rail' | 'ledge' | 'coping'; name: string }
@@ -8,11 +9,13 @@ export const LEVEL = { low: 0.5, mid: 1.6, half: 3, high: 3.4 };
 const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 type Pt = [number, number];
 interface Seg { pts: Pt[]; key?: string }
+interface Hole { x0: number; x1: number; z0: number; z1: number }
+interface Bowl { x: number; z: number; depth: number; /** half length, half width */ rx: number; rz: number; /** how deep the waist cuts in */ waist: number; color: number }
 
 export class ParkLayout {
   vis = new Batch(); col = new Batch(); rails: Rail[] = [];
-  readonly bowl = { x: -30, z: 21.6, depth: 1.9 };
-  constructor() { this.build(); }
+  /** rectangular openings in the slab, one per bowl */ holes: Hole[] = []; readonly site: Site;
+  constructor(id: SiteId = 'golden') { this.site = siteOf(id); if (id === 'neon') this.neon(); else if (id === 'harbor') this.harbor(); else this.golden(); this.walls(); }
 
   solid(key: string, g: T.BufferGeometry, o: AddOpts = {}) { this.vis.add(key, g, o); this.col.add('c', g, o); }
   rail(kind: Rail['kind'], name: string, ...pts: T.Vector3[]) {
@@ -88,13 +91,13 @@ export class ParkLayout {
     return { p: a.clone().addScaledVector(dir, d - r.len[i - 1]), dir };
   }
 
-  private build() {
+  private golden() {
     const E = Math.PI / 2, RED = 0xc8412b, BLUE = 0x2f8fb8, YEL = 0xe2a52b;
     // --- ground slab with a rectangular opening for the bowl
     const B = { x0: -43, x1: -17, z0: 13.6, z1: 29.6 };
     const slab = (x0: number, x1: number, z0: number, z1: number) => { const nx = Math.ceil((x1 - x0) / 4), nz = Math.ceil((z1 - z0) / 4); this.solid('floor', surface(nx, nz, (u, v, p) => { p.set(x0 + (x1 - x0) * u, 0, z1 - (z1 - z0) * v); return [p.x * 0.25, -p.z * 0.25]; })); };
     slab(-HX, HX, -HZ, B.z0); slab(-HX, B.x0, B.z0, HZ); slab(B.x1, HX, B.z0, HZ); slab(B.x0, B.x1, B.z1, HZ);
-    this.kidney(B);
+    this.kidney(B, { x: -30, z: 21.6, depth: 1.9, rx: 11.6, rz: 6.6, waist: 0.26, color: BLUE });
     // --- north wall: long quarter, then a vert section that shares its deck with the high platform
     this.quarter(-16, -23.2, Math.PI, 48, 2.4, 2.9, 3.95, RED);
     this.quarter(16, -22.4, Math.PI, 16, LEVEL.high, 3.6, 4.0, BLUE);
@@ -148,16 +151,72 @@ export class ParkLayout {
     this.ramp('ramp', xf(-3, 0, 20.4, 0), 6, [{ pts: this.arc(3.4, 0.62, 0, 6) }]);
     this.ramp('wood', xf(18, 0, 13.4, Math.PI), 2.4, [{ pts: this.arc(3.6, 0.5, 0, 6) }], 0, 'woodside');
     // --- safety rails on the drop sides of the high decks
-    const guard = (a: T.Vector3, b: T.Vector3) => {
+    const guard = (a: T.Vector3, b: T.Vector3) => this.guard(a, b);
+    guard(V(24.1, H, -12.1), V(27, H, -12.1)); guard(V(28.1, M, 6.2), V(28.1, M, 8.3));
+    guard(V(-45, LEVEL.half, 9.9), V(-43.7, LEVEL.half, 9.9)); guard(V(-45, LEVEL.half, -13.9), V(-43.7, LEVEL.half, -13.9));
+  }
+  /** Night park: two bowls either side of a spine, a tall wall to the north and hips in the corners. */
+  private neon() {
+    const E = Math.PI / 2, PINK = 0xff3d9a, CYAN = 0x25d3f2, VIO = 0x8a5cff;
+    const W: Hole = { x0: -35, x1: -9, z0: -9, z1: 7 }, O: Hole = { x0: 9, x1: 35, z0: -9, z1: 7 };
+    this.slab([W, O]); this.kidney(W, { x: -22, z: -1, depth: 1.9, rx: 11.6, rz: 6.6, waist: 0.24, color: PINK }); this.kidney(O, { x: 22, z: -1, depth: 1.98, rx: 11.2, rz: 7, waist: 0, color: CYAN });
+    // walls: a long quarter with a taller vert section in the middle
+    this.quarter(-28.5, -24.4, Math.PI, 33, 2.8, 3.2, 2.5, PINK); this.quarter(28.5, -24.4, Math.PI, 33, 2.8, 3.2, 2.5, CYAN); this.quarter(0, -23.6, Math.PI, 24, 3.6, 3.9, 2.6, VIO);
+    this.quarter(-41, 0, -E, 34, 2.2, 2.7, 2.5, VIO); this.quarter(41, 0, E, 34, 2.2, 2.7, 2.5, VIO);
+    // spine between the bowls: two transitions sharing one coping
+    this.quarter(-2.62, -1, E, 12, 1.5, 2.4, 0.16, CYAN); this.quarter(2.62, -1, -E, 12, 1.5, 2.4, 0.16, PINK);
+    // north flat: kickers over a rainbow rail
+    const arch = (x: number, z: number, L: number, c: number) => this.metalRail(Array.from({ length: 15 }, (_, i) => { const k = i / 14; return V(x + (k - 0.5) * L, 0.12 + Math.sin(k * Math.PI) * 0.8, z); }), 'Rainbow rail', { color: c, posts: [0.25, 0.5, 0.75] });
+    arch(-20, -15, 9, PINK); arch(20, -15, 9, CYAN); this.metalRail([V(-5, 0.45, -14.5), V(5, 0.45, -14.5)], 'Flat bar', { square: true, color: VIO });
+    // south side: pyramid lines and glowing ledges
+    this.pyramid(-22, 18.5, 5, 3, 0.9, 3.2); this.pyramid(22, 18.5, 5, 3, 0.9, 3.2);
+    this.metalRail([V(-27.7, 0.45, 18.5), V(-24.5, 1.33, 18.5), V(-19.5, 1.33, 18.5), V(-16.3, 0.45, 18.5)], 'Kink rail', { color: CYAN, posts: [0.04, 0.3, 0.7, 0.96], ground: (p) => Math.max(0, Math.min(0.9, (5.7 - Math.abs(p.x + 22)) * 0.281)) });
+    this.ledge(22, 25.6, 9, 0.7, 0.42, 0); this.ledge(-22, 25.6, 9, 0.7, 0.42, 0); this.ledge(-7.4, 14, 6, 0.6, 0.36, E); this.ledge(7.4, 14, 6, 0.6, 0.36, E);
+    this.ramp('wood', xf(-36, 0, 20.5, 0), 3, [{ pts: this.arc(3.6, 0.6, 0, 6) }], 0, 'woodside'); this.ramp('wood', xf(36, 0, 20.5, 0), 3, [{ pts: this.arc(3.6, 0.6, 0, 6) }], 0, 'woodside');
+  }
+  /** Street plaza: a raised terrace flowing down stairs and banks into a square full of things to slide along. */
+  private harbor() {
+    const E = Math.PI / 2, RED = 0xd9542f, TEAL = 0x2f9c95, YEL = 0xe8b13a, M = LEVEL.mid; this.slab([]);
+    // terrace along the west side, with three ways down
+    this.box('deck', -38.5, 0, 0, 15, M, 60); this.ramp('ramp', xf(-25, 0, -4, -E), 9, [{ pts: [[0, 0], [6, M]] }]); this.ramp('ramp', xf(-25.6, 0, 22, -E), 12, [{ pts: [[0, 0], [5.4, M]] }]); this.ramp('ramp', xf(-25.6, 0, -23, -E), 12, [{ pts: [[0, 0], [5.4, M]] }]);
+    this.stairs(-31, 7.6, 5, M, RED); this.ledge(-37, 7.6, 7, 0.8, 0.4, 0, M); this.ledge(-37.5, -14, 6, 0.8, 0.4, E, M); this.metalRail([V(-40, M + 0.42, 20), V(-34, M + 0.42, 20)], 'Terrace bar', { square: true, color: TEAL, ground: () => M });
+    this.guard(V(-31.1, M, -16.6), V(-31.1, M, -8.8)); this.guard(V(-31.1, M, 11), V(-31.1, M, 15.7));
+    // stepped island in the middle, skated from every side
+    this.box('ledge', 0, 0, 2, 9, 0.24, 9); this.box('ledge', 0, 0.24, 2, 5, 0.3, 5); this.edges(0, 2, 4.5, 4.5, 0.24, 'Island edge'); this.edges(0, 2, 2.5, 2.5, 0.54, 'Island top');
+    this.metalRail([V(-12, 0.45, -10), V(12, 0.45, -10)], 'Long rail', { color: YEL, posts: [0.03, 0.25, 0.5, 0.75, 0.97] }); this.metalRail([V(-10, 0.42, 14), V(-2, 0.42, 14)], 'Flat bar', { square: true, color: TEAL });
+    for (const [x, z, L, h, y] of [[-15, 3, 7, 0.4, E], [14, 9, 8, 0.42, 0], [14, -15.5, 9, 0.38, 0], [-6, -17, 8, 0.45, 0], [4, 20.5, 10, 0.36, 0], [-14, 20.5, 6, 0.44, 0]] as const) this.ledge(x, z, L, 0.8, h, y);
+    const curve = Array.from({ length: 21 }, (_, i) => { const a = Math.PI * (0.1 + (0.8 * i) / 20); return V(23 + Math.cos(a) * 6.5, 0.45, 12.5 + Math.sin(a) * 6.5); }); this.metalRail(curve, 'Wave rail', { color: RED, posts: [0.03, 0.25, 0.5, 0.75, 0.97] });
+    // east: pyramid with a hubba over it, and a bank to turn round on
+    this.pyramid(23, -3, 5, 5, 1, 3.6); this.quarter(40.8, 0, E, 60, 2.4, 2.9, 2.6, TEAL);
+    this.ramp('ramp', xf(16, 0, 25.6, 0), 60, [{ pts: this.arc(5, 1.2, 0, 9) }, { pts: [[3.25, 1.2], [4.8, 1.2]], key: 'deck' }]); this.ramp('ramp', xf(8, 0, -25.6, Math.PI), 66, [{ pts: this.arc(5, 1.2, 0, 9) }, { pts: [[3.25, 1.2], [4.8, 1.2]], key: 'deck' }]);
+    this.ramp('wood', xf(31.5, 0, -13, Math.PI), 2.6, [{ pts: this.arc(3.6, 0.55, 0, 6) }], 0, 'woodside');
+  }
+  /** Flight of eight steps going down toward +X from the edge at x, with a handrail in the middle and a ledge on each side. */
+  private stairs(x: number, z: number, w: number, top: number, color: number) {
+    const n = 8, rise = top / n, run = 0.38, foot = x + run * (n - 1);
+    for (let i = 1; i < n; i++) { const h = top - rise * i; this.box('stair', x + run * (i - 0.5), 0, z, run, h, w); this.vis.box('paint', 0.05, 0.012, w - 0.02, { m: xf(x + run * i - 0.03, h + 0.004, z), color: 0xe2a52b }); }
+    this.metalRail([V(x - 0.7, top + 0.6, z), V(x - 0.1, top + 0.6, z), V(foot + 0.1, 0.7, z), V(foot + 0.7, 0.7, z)], 'Handrail', { color, posts: [0.06, 0.36, 0.66, 0.94], ground: (p) => (p.x < x ? top : Math.max(0, top - rise * Math.ceil((p.x - x) / run))) });
+    for (const s of [-1, 1]) {
+      const zz = z + s * (w / 2 + 0.32), lip = 0.42, M = xf(foot + 0.55, 0, zz, -Math.PI / 2), L = foot + 0.55 - x;
+      this.ramp('ledge', M, 0.6, [{ pts: [[0, lip], [0.55, lip]] }, { pts: [[0.55, lip], [L, top + lip]] }, { pts: [[L, top + lip], [L + 0.95, top + lip]] }], 0, 'graffiti');
+      for (const e of [-0.3, 0.3]) { const p = [V(foot + 0.55, lip, zz + e), V(foot, lip, zz + e), V(x, top + lip, zz + e), V(x - 0.95, top + lip, zz + e)]; for (let i = 1; i < 4; i++) this.vis.beam('steel', p[i - 1], p[i], 0.05, 0.05); this.rail('ledge', 'Hubba grind', ...p); }
+    }
+  }
+  /** steel edges and grind lines around a square block */
+  private edges(x: number, z: number, hx: number, hz: number, y: number, name: string) { const c = [V(x - hx, y, z - hz), V(x + hx, y, z - hz), V(x + hx, y, z + hz), V(x - hx, y, z + hz)]; c.forEach((a, i) => { const b = c[(i + 1) % 4]; this.vis.beam('steel', a.clone().setY(y - 0.02), b.clone().setY(y - 0.02), 0.05, 0.05); this.rail('ledge', name, a, b); }); }
+  /** Ground slab with the bowl openings left out. */
+  private slab(holes: Hole[]) {
+    const cut = (lo: number, hi: number, v: number[]) => [...new Set([lo, hi, ...v])].sort((a, b) => a - b), xs = cut(-HX, HX, holes.flatMap((h) => [h.x0, h.x1])), zs = cut(-HZ, HZ, holes.flatMap((h) => [h.z0, h.z1]));
+    for (let i = 1; i < xs.length; i++) for (let j = 1; j < zs.length; j++) { const x0 = xs[i - 1], x1 = xs[i], z0 = zs[j - 1], z1 = zs[j]; if (holes.some((h) => x0 >= h.x0 && x1 <= h.x1 && z0 >= h.z0 && z1 <= h.z1)) continue; this.solid('floor', surface(Math.ceil((x1 - x0) / 4), Math.ceil((z1 - z0) / 4), (u, v, p) => { p.set(x0 + (x1 - x0) * u, 0, z1 - (z1 - z0) * v); return [p.x * 0.25, -p.z * 0.25]; })); }
+  }
+  private guard(a: T.Vector3, b: T.Vector3) {
       const n = Math.max(1, Math.round(a.distanceTo(b) / 1.8));
       for (let i = 0; i <= n; i++) { const p = a.clone().lerp(b, i / n); this.vis.bar('coated', p, p.clone().setY(p.y + 1.05), 0.022, 6, { color: 0x24303a }); }
       for (const h of [0.4, 0.72, 1.05]) this.vis.bar('coated', a.clone().setY(a.y + h), b.clone().setY(b.y + h), 0.02, 6, { color: 0x24303a });
       const c = a.clone().add(b).multiplyScalar(0.5), d = a.distanceTo(b), along = Math.abs(b.x - a.x) > Math.abs(b.z - a.z);
       this.col.add('c', new T.BoxGeometry(along ? d : 0.06, 1.1, along ? 0.06 : d), { m: xf(c.x, a.y + 0.55, c.z) });
-    };
-    guard(V(24.1, H, -12.1), V(27, H, -12.1)); guard(V(28.1, M, 6.2), V(28.1, M, 8.3));
-    guard(V(-45, LEVEL.half, 9.9), V(-43.7, LEVEL.half, 9.9)); guard(V(-45, LEVEL.half, -13.9), V(-43.7, LEVEL.half, -13.9));
-    // --- perimeter
+  }
+  private walls() {
     for (const [x, z, w, d] of [[0, -HZ - 0.3, 2 * HX + 2, 0.6], [0, HZ + 0.3, 2 * HX + 2, 0.6], [-HX - 0.3, 0, 0.6, 2 * HZ + 2], [HX + 0.3, 0, 0.6, 2 * HZ + 2]]) this.col.add('c', new T.BoxGeometry(w, 14, d), { m: xf(x, 6, z) });
   }
 
@@ -170,9 +229,9 @@ export class ParkLayout {
   }
 
   /** Sunken kidney bowl: a radial mesh from the slab opening, over the lip, down the transition to the flat. */
-  private kidney(B: { x0: number; x1: number; z0: number; z1: number }) {
-    const { x, z, depth } = this.bowl, N = 112, R = 2.15, tm = Math.acos(1 - depth / R), K = 14, D = R * Math.sin(tm);
-    const lipR = (a: number) => { const c = Math.cos(a), s = Math.sin(a), e = 1 / Math.sqrt((c / 11.6) ** 2 + (s / 6.6) ** 2); return e * (1 - 0.26 * Math.exp(-(((a + Math.PI / 2) / 0.62) ** 2))); };
+  private kidney(B: Hole, o: Bowl) {
+    this.holes.push(B); const { x, z, depth } = o, N = 112, R = 2.15, tm = Math.acos(1 - depth / R), K = 14, D = R * Math.sin(tm);
+    const lipR = (a: number) => { const c = Math.cos(a), s = Math.sin(a), e = 1 / Math.sqrt((c / o.rx) ** 2 + (s / o.rz) ** 2); return e * (1 - o.waist * Math.exp(-(((a + Math.PI / 2) / 0.62) ** 2))); };
     const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
     const lip = (i: number) => { const a = wrap(-(i / N) * Math.PI * 2), r = lipR(a); return V(x + Math.cos(a) * r, 0, z + Math.sin(a) * r); };
     const inward = (i: number) => { const t = lip(i + 0.5).sub(lip(i - 0.5)); return V(-t.z, 0, t.x).normalize().multiplyScalar(1); };
@@ -191,7 +250,7 @@ export class ParkLayout {
     this.solid('bowl', surface(N, 4, (u, v, p) => { const i = Math.round(u * N), l = L[i], n = I[i]; p.set(l.x + n.x * D, 0, l.z + n.z * D).lerp(V(x, 0, z), v * 0.999); p.y = -depth; return [p.x * 0.4, -p.z * 0.4]; }));
     const cp = L.map((l) => l.clone().setY(0.012));
     for (let i = 1; i <= N; i++) this.vis.bar('steel', cp[i - 1], cp[i], 0.045, 7);
-    this.vis.add('paint', surface(N, 1, (u, v, p) => { const i = Math.round(u * N); p.copy(L[i]).addScaledVector(I[i], -0.05 - 0.32 * (1 - v)); p.y = 0.006; return [u * 40, v]; }), { color: 0x2f8fb8 });
+    this.vis.add('paint', surface(N, 1, (u, v, p) => { const i = Math.round(u * N); p.copy(L[i]).addScaledVector(I[i], -0.05 - 0.32 * (1 - v)); p.y = 0.006; return [u * 40, v]; }), { color: o.color });
     this.rail('coping', 'Pool coping', ...cp);
   }
 }

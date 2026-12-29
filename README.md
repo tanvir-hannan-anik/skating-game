@@ -18,7 +18,8 @@ Three.js + TypeScript + Vite, served by a Cloudflare Worker. Rooms run on Durabl
 - `src/skater` board, packed-character loader with anime shading and hair physics, IK-driven rig
 - `src/world` trees and grass, buildings, cars
 - `src/admin` admin portal, served at `/admin`
-- `src/ui` menu, wardrobe, lobby, HUD
+- `src/ui` menu, wardrobe (`closet.ts`), profile (`hello.ts`), lobby, HUD
+- `src/shop.ts`, `src/profile.ts` coins and purchases, name and picture (kept on the device)
 - `shared` room protocol and site settings, used by both the game and the Worker
 - `worker`, `db` public API, race rooms (`room.ts`), admin API (`admin.ts`), schema
 - `tools/charlab` offline workshop: builds the six riders (`roster.ts`) and ray-marches the sky panoramas
@@ -37,7 +38,15 @@ The host makes a room and shares `/?room=CODE`; opening that link joins it. `wor
 
 ## Wardrobe
 
-Six riders with four modelled outfits each (`src/skater/wardrobe.ts`). The admin portal can rename or hide them and add recoloured versions without a deploy. New garments come from `tools/charlab/roster.ts` (see below).
+Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them and add recoloured versions without a deploy. New garments come from `tools/charlab/roster.ts` (see below).
+
+## Stadiums
+
+`src/park/sites.ts` lists them, `layout.ts` builds each one's ramps, collision and grind lines, `scenery.ts` its surroundings. In the air riders square up to the landing by themselves; a rough landing or a knock is a stumble (`save`), and only an upside-down board, a huge drop or a full-speed wall is a fall.
+
+## Leaderboard pictures
+
+Optional. The browser crops a photo to 96 px and re-encodes it, `shared/avatar.ts` checks it on both sides, and it is stored with the score (`scores.avatar`). Admins can remove pictures under Leaderboard. Run `db/migrate.mjs` before deploying a Worker that uses a new column.
 
 ## Admin portal
 

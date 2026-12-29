@@ -4,7 +4,7 @@ import { clamp, damp } from '../core/noise';
 import { HX, HZ, type ParkLayout, type Rail } from './layout';
 
 export interface PkInput { steer: number; push: boolean; brake: boolean; jump: boolean; flip: boolean; shuv: boolean; grab: boolean }
-export type PkEv = { t: 'pop' | 'push' | 'transfer' } | { t: 'land'; k: number } | { t: 'bail'; by: string } | { t: 'grind'; name: string } | { t: 'trick'; name: string; pts: number } | { t: 'combo'; pts: number; mult: number; names: string[] } | { t: 'lost' };
+export type PkEv = { t: 'pop' | 'push' | 'transfer' } | { t: 'land'; k: number } | { t: 'bail'; by: string } | { t: 'grind'; name: string } | { t: 'trick'; name: string; pts: number } | { t: 'combo'; pts: number; mult: number; names: string[] } | { t: 'lost' } | { t: 'save'; by: string };
 type Hit = { point: T.Vector3; n: T.Vector3; d: number };
 const G = 9.81, Y = new T.Vector3(0, 1, 0), wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -26,7 +26,7 @@ export class ParkSkater {
   v = 0; mode: 'ground' | 'air' | 'grind' | 'bail' = 'ground';
   fakie = false; charge = 0; airT = 0; spin = 0; vert = 0; vertT = 1; pushT = -1; steer = 0; bailT = 0; crouch = 0;
   flipT = -1; shuvT = -1; grabT = 0; grind?: Rail; grindD = 0; grindV = 0; private cool = 0; private flips = 0; private shuvs = 0; private grabbed = false; landT = 9; manualBase = 0;
-  combo: string[] = []; comboPts = 0; comboT = 0; score = 0; best = 0; ev: PkEv[] = []; safe = new T.Vector3(); private safeF = new T.Vector3(0, 0, -1); grindYaw = 0;
+  combo: string[] = []; comboPts = 0; comboT = 0; score = 0; best = 0; ev: PkEv[] = []; safe = new T.Vector3(); private safeF = new T.Vector3(0, 0, -1); grindYaw = 0; /** 1 right after a stumble, fading to 0 as the rider finds their balance */ wob = 0;
   constructor(public w: ParkWorld, x: number, z: number, yaw = 0) { this.spawn(x, z, yaw); }
   spawn(x: number, z: number, yaw: number) {
     const h = this.w.cast(new T.Vector3(x, 8, z), new T.Vector3(0, -1, 0), 20);
@@ -36,7 +36,7 @@ export class ParkSkater {
   get speed() { return this.mode === 'air' || this.mode === 'bail' ? this.vel.length() : this.mode === 'grind' ? Math.abs(this.grindV) : this.v; }
 
   step(dt: number, i: PkInput) {
-    this.ev.length = 0; this.cool = Math.max(0, this.cool - dt); this.landT += dt;
+    this.ev.length = 0; this.wob = Math.max(0, this.wob - dt / 0.9); this.cool = Math.max(0, this.cool - dt); this.landT += dt;
     this.steer = damp(this.steer, i.steer, 10, dt);
     if (this.mode === 'ground') this.ground(dt, i); else if (this.mode === 'air') this.air(dt, i); else if (this.mode === 'grind') this.doGrind(dt, i); else this.bailing(dt);
     if (this.mode === 'ground') { this.comboT -= dt; if (this.comboPts && this.comboT <= 0) this.bank(); }
@@ -72,15 +72,17 @@ export class ParkSkater {
       this.fwd.addScaledVector(this.up, -this.fwd.dot(this.up)).normalize();
       const wall = this.w.cast(o.copy(this.pos).addScaledVector(this.up, 0.36), this.fwd, h + 0.3);
       if (wall && wall.n.dot(this.up) < 0.35 && wall.n.dot(this.fwd) < -0.25) {
-        const into = -wall.n.dot(this.fwd) * this.v; if (into > 5.2) { this.vel.copy(wall.n).multiplyScalar(2); this.bail('wall'); return; }
+        const into = -wall.n.dot(this.fwd) * this.v; if (into > 12.5) { this.vel.copy(wall.n).multiplyScalar(2); this.bail('wall'); return; }
+        if (into > 4.5) this.stumble('wall', 0.75);
         this.fwd.addScaledVector(wall.n, -1.25 * wall.n.dot(this.fwd)); this.fwd.addScaledVector(this.up, -this.fwd.dot(this.up)); if (this.fwd.lengthSq() < 0.02) this.fwd.copy(wall.n); this.fwd.normalize(); this.v *= into > 1.5 ? 0.35 : 0.8; return;
       }
       const g = this.w.cast(o.copy(this.pos).addScaledVector(this.fwd, h).addScaledVector(this.up, 0.6), d.copy(this.up).negate(), 0.6 + 0.16);
       if (!g) { this.vel.copy(this.fwd).multiplyScalar(this.v); this.pos.addScaledVector(this.fwd, h); this.takeoff(i, true); return; }
       const rise = 0.6 - g.d, away = this.fwd.dot(g.n);
       if (rise > 0.1 && g.n.dot(this.up) > 0.8) { // tripped on a step
-        if (this.v > 4.2) { this.vel.copy(this.fwd).multiplyScalar(this.v * 0.6); this.bail('hung up'); return; }
-        this.fwd.negate(); this.fakie = !this.fakie; this.v *= 0.3; return;
+        if (rise < 0.3 && this.v > 1.2) { this.pos.copy(g.point); this.up.copy(g.n); this.stumble('hung up', 0.72); return; } // low enough to bump up onto
+        if (this.v > 12.5) { this.vel.copy(this.fwd).multiplyScalar(this.v * 0.6); this.bail('hung up'); return; }
+        this.stumble('hung up', 0.3); this.fwd.negate(); this.fakie = !this.fakie; return;
       }
       if ((away > 0.14 && this.v > 3.4) || rise < -0.09) { this.vel.copy(this.fwd).multiplyScalar(this.v); this.pos.addScaledVector(this.fwd, h); this.takeoff(i, true); return; }
       this.pos.copy(g.point); this.up.copy(g.n);
@@ -99,10 +101,14 @@ export class ParkSkater {
   }
   private air(dt: number, i: PkInput) {
     this.airT += dt; this.vel.y -= G * dt; this.crouch = damp(this.crouch, i.grab ? 1 : 0.7, 9, dt);
-    this.spin -= this.steer * (this.vert ? 6 : 5.4) * dt;
+    // Seconds until the wheels are down. A rider spots the landing: late in the air they square up to it and hurry a flip round.
+    const under = this.w.cast(this.pos.clone().setY(this.pos.y + 0.2), new T.Vector3(0, -1, 0), 9), h = Math.max(0, (under?.d ?? 9) - 0.2), left = (this.vel.y + Math.sqrt(Math.max(0, this.vel.y * this.vel.y + 2 * G * h))) / G;
+    const near = Math.round(this.spin / Math.PI) * Math.PI, settle = left < 0.4 ? 13 : Math.abs(i.steer) < 0.2 ? 4 : 0;
+    this.spin -= this.steer * (this.vert ? 6 : 5.4) * clamp((this.airT - 0.05) / 0.2) * (left < 0.4 ? 0.15 : 1) * dt; if (settle) this.spin = damp(this.spin, near, settle, dt);
+    const hurry = (t: number, full: number) => Math.min(2.2, Math.max(1, ((1 - t) * full) / Math.max(left, 0.04)));
     if (i.flip && this.flipT < 0 && this.shuvT < 0) this.flipT = 0; if (i.shuv && this.shuvT < 0 && this.flipT < 0) this.shuvT = 0;
-    if (this.flipT >= 0) { this.flipT += dt / 0.46; if (this.flipT >= 1) { this.flipT = -1; this.flips++; } }
-    if (this.shuvT >= 0) { this.shuvT += dt / 0.42; if (this.shuvT >= 1) { this.shuvT = -1; this.shuvs++; } }
+    if (this.flipT >= 0) { this.flipT += (dt / 0.46) * hurry(this.flipT, 0.46); if (this.flipT >= 1) { this.flipT = -1; this.flips++; } }
+    if (this.shuvT >= 0) { this.shuvT += (dt / 0.42) * hurry(this.shuvT, 0.42); if (this.shuvT >= 1) { this.shuvT = -1; this.shuvs++; } }
     if (i.grab && this.airT > 0.12) { this.grabT += dt; if (this.grabT > 0.2) this.grabbed = true; }
     if (!this.vert) { this.up.lerp(Y, 1 - Math.exp(-3.5 * dt)).normalize(); this.fwd.addScaledVector(this.up, -this.fwd.dot(this.up)).normalize(); }
     if (this.tryGrind()) return;
@@ -110,7 +116,7 @@ export class ParkSkater {
     const s = this.w.cast(o, dir, len + 0.1);
     if (s && s.n.dot(this.vel) < 0) {
       if (s.n.y > 0.3 || (this.vert && s.n.y > 0.02 && this.vel.y < 0)) { this.pos.copy(s.point); this.land(s.n, i); return; }
-      const into = -s.n.dot(this.vel); if (into > 6.5) { this.vel.addScaledVector(s.n, 1.3 * into); this.bail('wall'); return; }
+      const into = -s.n.dot(this.vel); if (into > 12) { this.vel.addScaledVector(s.n, 1.3 * into); this.bail('wall'); return; } if (into > 5.5) this.stumble('wall', 1);
       this.vel.addScaledVector(s.n, 1.2 * into); this.vert = 0; step.copy(this.vel).multiplyScalar(dt);
     }
     this.pos.add(step);
@@ -119,13 +125,15 @@ export class ParkSkater {
   private land(n: T.Vector3, _i: PkInput) {
     const impact = -this.vel.dot(n), half = Math.round(this.spin / Math.PI), off = Math.abs(this.spin - half * Math.PI);
     const wasAir = this.airT, sp = this.vel.length();
-    if (impact > 11.5) { this.bail('too high'); return; }
-    if (sp > 2.2 && wasAir > 0.3 && off > 1.0) { this.bail('over-rotated'); return; }
-    if ((this.flipT >= 0 && this.flipT < 0.78) || (this.shuvT >= 0 && this.shuvT < 0.72)) { this.bail('missed the catch'); return; }
-    if (this.flipT >= 0) this.flips++; if (this.shuvT >= 0) this.shuvs++;
+    // Only a truly hopeless landing ends in a fall: the board upside down, or a drop no knees could take. Anything else is a stumble.
+    if (impact > 16) { this.bail('too high'); return; }
+    if (this.flipT > 0.22 && this.flipT < 0.68) { this.bail('missed the catch'); return; }
+    const rough = impact > 11.5 ? 'too high' : sp > 2.2 && wasAir > 0.3 && off > 1 ? 'over-rotated' : this.flipT >= 0 && this.flipT < 0.78 || this.shuvT >= 0 && this.shuvT < 0.72 ? 'missed the catch' : '';
+    if (this.flipT >= 0.68) this.flips++; if (this.shuvT >= 0.6) this.shuvs++;
     this.vel.addScaledVector(n, impact); this.up.copy(n);
     const v = this.vel.length(); if (v > 0.6) this.fwd.copy(this.vel).normalize(); else this.fwd.addScaledVector(n, -this.fwd.dot(n)).normalize();
     this.v = v; this.mode = 'ground'; if (Math.abs(half) % 2) this.fakie = !this.fakie; if (this.vert) this.fakie = this.fakie; // the 180 back in is part of the air itself
+    if (rough) this.stumble(rough, 0.7);
     this.landT = 0; this.ev.push({ t: 'land', k: clamp(impact / 7, 0.2, 1) });
     const rot = Math.abs(half) * 180 + (this.vert ? 180 : 0), names: string[] = []; let pts = 0;
     if (Math.abs(half)) { names.push(`${rot}`); pts += Math.abs(half) * 180; }
@@ -134,9 +142,11 @@ export class ParkSkater {
     if (this.grabbed) { names.push(this.vert ? 'Method' : 'Indy'); pts += 160 + Math.round(this.grabT * 260); }
     if (!names.length && wasAir > 0.55) { names.push(this.vert ? 'Vert air' : wasAir > 0.95 ? 'Huge ollie' : 'Ollie'); pts += Math.round(60 + wasAir * 90); }
     else if (names.length && this.vert) pts = Math.round(pts * 1.35);
-    if (names.length) this.add(names.join(' '), pts);
+    if (names.length) this.add(names.join(' '), rough ? Math.round(pts * 0.5) : pts);
     this.vert = 0; this.reset();
   }
+  /** Knocked off balance but still on the board: loses speed, waves the arms about, rides on. */
+  private stumble(by: string, keep: number) { this.v *= keep; if (this.wob < 0.35) this.ev.push({ t: 'save', by }); this.wob = 1; this.pushT = -1; }
   private add(name: string, pts: number) { const rep = this.combo.filter((c) => c === name).length, p = Math.round(pts / (1 + rep * 0.7)); this.combo.push(name); this.comboPts += p; this.comboT = 1.7; this.ev.push({ t: 'trick', name, pts: p }); }
   bank() { if (!this.comboPts) return; const mult = Math.min(this.combo.length, 12), pts = this.comboPts * mult; this.score += pts; this.best = Math.max(this.best, pts); this.ev.push({ t: 'combo', pts, mult, names: this.combo.slice() }); this.combo = []; this.comboPts = 0; }
 
@@ -185,6 +195,6 @@ export class ParkSkater {
     const g = this.w.cast(this.pos.clone().setY(this.pos.y + 0.6), new T.Vector3(0, -1, 0), 0.62);
     if (g) { this.pos.copy(g.point); if (this.vel.y < 0) this.vel.y = 0; const f = Math.exp(-(g.n.y > 0.8 ? 2.6 : 0.6) * dt); this.vel.x = this.vel.x * f + g.n.x * 5 * dt; this.vel.z = this.vel.z * f + g.n.z * 5 * dt; }
     this.up.lerp(Y, 1 - Math.exp(-5 * dt)).normalize(); this.fwd.setY(0); if (this.fwd.lengthSq() < 0.01) this.fwd.set(0, 0, -1); this.fwd.normalize();
-    if (this.bailT > 2.2) { const flat = g && g.n.y > 0.97; if (!flat) { this.respawn(); return; } this.mode = 'ground'; this.v = 0; this.up.copy(Y); this.reset(); }
+    if (this.bailT > 1.7) { const flat = g && g.n.y > 0.97; if (!flat) { this.respawn(); return; } this.mode = 'ground'; this.v = 0; this.up.copy(Y); this.reset(); }
   }
 }

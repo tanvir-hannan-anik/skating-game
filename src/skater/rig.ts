@@ -3,13 +3,15 @@ import type { Assets } from '../core/assets';
 import { clamp, damp, lerp, smooth } from '../core/noise';
 import { Board, DECK_TOP } from './board';
 import { dance } from './dance';
-import { HairSim, animeMaterial, loadChr, outlineMaterial, tintUniforms, type Tint } from './chr';
+import { HairSim, animeMaterial, loadChr, measure, outlineMaterial, setLook, tintUniforms, type Tint } from './chr';
+import { Drape } from './drape';
+import { DECKS, FABRICS } from './wardrobe-items';
 
 export { CHARS, type CharId } from './wardrobe';
-import { CHARS, type Outfit } from './wardrobe';
+import { CHARS, extrasOf, type Outfit } from './wardrobe';
 export interface Pose {
   speed: number; steer: number; lean: number; crouch: number; pushT: number; air: boolean; airT: number; vy: number;
-  flipT: number; shuvT: number; grab: boolean; grind: boolean; boardYaw: number; slide: number; bailT: number; fakie: boolean; landT: number; cheer?: number; /** 0..1 how hard the last landing was */ landK?: number; /** winding up for a jump */ load?: boolean;
+  flipT: number; shuvT: number; grab: boolean; grind: boolean; boardYaw: number; slide: number; bailT: number; fakie: boolean; landT: number; cheer?: number; /** 0..1 how hard the last landing was */ landK?: number; /** winding up for a jump */ load?: boolean; /** 0..1 fighting for balance */ wob?: number;
   /** off the board and celebrating: which move, and how long it has been going on (seconds) */ party?: { move: number; t: number } | null;
 }
 export const restPose = (): Pose => ({ speed: 0, steer: 0, lean: 0, crouch: 0.1, pushT: -1, air: false, airT: 0, vy: 0, flipT: -1, shuvT: -1, grab: false, grind: false, boardYaw: 0, slide: 0, bailT: -1, fakie: false, landT: 9 });
@@ -31,26 +33,35 @@ interface B { bone: T.Bone; par: string; P0: T.Vector3; L: T.Vector3; R: T.Quate
 
 /** Anime rider driven entirely by procedural poses and two-bone IK. Local frame: +Z travel, +Y up, +X left. */
 export class SkaterRig {
-  root = new T.Group(); board: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; /** live recolouring, used by the outfit editor */ adj!: Tint; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
+  root = new T.Group(); board!: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; /** live recolouring, used by the outfit editor */ adj!: Tint; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
   private s = { crouch: 0.1, lean: 0, steer: 0, grab: 0, fak: 0, air: 0, slide: 0, squash: 0, byaw: 0, arms: 0, speed: 0, party: 0, lift: 0 }; private body = new T.Group(); private mv = [0, 0, 9]; private beat = 0; private lastQ = new T.Quaternion();
   private hl = V(0.3, 1, 0.3); private hr = V(-0.1, 1, -0.4); private hvl = V(); private hvr = V(); private t = Math.random() * 10;
-  private constructor(style: number) { this.board = new Board(style); this.root.add(this.board.g, this.blob); }
+  private drape?: Drape; private deck = -1; private mask = 1; private wet: { value: number } = { value: 0 }; fit!: Outfit;
+  private constructor() { this.root.add(this.blob); }
+  /** Put on another look cut from the same model: colours, fabric, cape and board change on the spot. */
+  apply(fit: Outfit) {
+    this.fit = fit; setLook(this.adj, fit); const own = CHARS.find((c) => c.id === fit.rider)!.board, deck = extrasOf(fit).deck || 1 + own, kind = FABRICS.find((f) => f.id === fit.fabric)?.drape ?? null;
+    if (deck !== this.deck) { const old = this.board; this.deck = deck; this.board = new Board(DECKS[deck]); this.root.add(this.board.g); if (old) { this.board.g.position.copy(old.g.position); this.board.g.quaternion.copy(old.g.quaternion); this.root.remove(old.g); old.dispose(); } }
+    if ((this.drape?.kind ?? null) !== kind) { if (this.drape) { this.body.remove(this.drape.mesh); this.drape.dispose(); this.drape = undefined; } if (kind) { this.drape = new Drape(kind, this.gust, this.wet, this.adj); this.body.add(this.drape.mesh); } }
+    if (this.mask > 1) this.layer(1);
+  }
+  dispose() { this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
 
   static async load(a: Assets, fit: Outfit, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
-    const rig = new SkaterRig(CHARS.find((c) => c.id === fit.rider)!.board), adj = (rig.adj = tintUniforms(fit.adj)), c = await loadChr(a, fit.model), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
+    const rig = new SkaterRig(), adj = (rig.adj = tintUniforms(fit.adj)), c = await loadChr(a, fit.model), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
     c.bones.forEach((b, i) => { bones[i].position.copy(b.pos); if (b.parent >= 0) { bones[i].position.sub(c.bones[b.parent].pos); bones[b.parent].add(bones[i]); } });
     const model = rig.body; model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones), map = a.tex(`char/${fit.model}.webp`, true, false); map.flipY = false; await a.ready(map);
     const add = (g: T.BufferGeometry, m: T.Material, order = 0) => { const o = new T.SkinnedMesh(g, m); o.bind(sk, new T.Matrix4()); o.frustumCulled = false; o.castShadow = order === 0; o.receiveShadow = order === 0; o.renderOrder = order; model.add(o); return o; };
     const body = animeMaterial(map, rig.gust, wet, adj); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, adj, true), 2)); if (a.q.tier !== 'lite') rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust), 1));
     c.bones.forEach((b, i) => { if (!b.name.startsWith('hair')) rig.b[b.name] = { bone: bones[i], par: b.parent >= 0 ? c.bones[b.parent].name : '', P0: b.pos.clone(), L: bones[i].position.clone(), R: new T.Quaternion(), P: b.pos.clone() }; });
-    rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.update(0.016, restPose()); return rig;
+    rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.wet = wet; adj.avg.value.copy(measure(fit.model, c.geo, map)); rig.apply(fit); rig.update(0.016, restPose()); return rig;
   }
   /** Rivals further away use the light mesh, without outline or face layers. */
   detail(near: boolean, line = near) { for (const m of this.meshes) m.visible = m.renderOrder === 1 ? line : near; const l = this.low; if (l) { near ? l.layers.disable(0) : l.layers.enable(0); l.castShadow = !near; } }
   /** Mirrors only ever see the light mesh and the board. */
   /** soft contact shade that anchors the board to the ground; fades as it lifts off */ ground(h: number) { const m = this.blob.material as T.MeshBasicMaterial; m.opacity = 0.62 * Math.max(0, 1 - h * 2.2); this.blob.visible = m.opacity > 0.02; this.blob.position.y = 0.012 - h; }
   private blob = blobMesh();
-  layer(n: number) { this.board.g.traverse((o) => o.layers.enable(n)); this.low?.layers.enable(n); }
+  layer(n: number) { this.mask |= 1 << n; this.drape?.mesh.layers.enable(n); this.board.g.traverse((o) => o.layers.enable(n)); this.low?.layers.enable(n); }
   private capture() {
     const pole = (a: string, b: string, c: string, pv: T.Vector3) => { const A = this.b[a].P0, M = this.b[b].P0, E = this.b[c].P0; this.bind[a] = basis(M.clone().sub(A), pv, new T.Quaternion()).invert(); this.bind[b] = basis(E.clone().sub(M), pv, new T.Quaternion()).invert(); };
     for (const s of ['L', 'R']) { pole(`${s}_thigh`, `${s}_calf`, `${s}_foot`, Zv); pole(`${s}_arm`, `${s}_fore`, `${s}_hand`, V(0, -0.15, -1)); }
@@ -87,7 +98,7 @@ export class SkaterRig {
     const cr = clamp(s.crouch + s.squash * (1 - s.crouch), 0, 1), wob = Math.sin(t * 2.3) * 0.012 + (Math.sin(t * 5.1) * 0.007 + Math.sin(t * 8.7) * 0.004) * Math.min(1, p.speed / 9), hang = Math.abs(s.slide);
 
     // --- board
-    const bg = this.board.g; this.board.roll(p.air || bail ? 0 : p.speed * dt * (p.fakie ? -1 : 1));
+    const bg = this.board.g; this.board.tick(t); this.board.roll(p.air || bail ? 0 : p.speed * dt * (p.fakie ? -1 : 1));
     let pitch = 0, brl = -s.lean * 0.16, byaw = s.slide * 0.95 + s.byaw, by_ = 0;
     // pop: the tail snaps down, the front foot drags the nose level, and the board tips slightly into the landing
     if (fly) pitch = -0.66 * smooth(0, 0.06, p.airT) * (1 - smooth(0.11, 0.31, p.airT)) + 0.04 * drop; const drag = fly ? smooth(0.02, 0.09, p.airT) * (1 - smooth(0.16, 0.32, p.airT)) : 0;
@@ -112,11 +123,12 @@ export class SkaterRig {
     // --- hips
     const legs = this.b.L_calf.L.length() + this.b.L_foot.L.length(), hy = top + legs * lerp(0.95, 0.36, cr) - push * 0.045, hipYaw = lerp(lerp(lerp(-62, -44, fast), -84, s.fak), -18, push) * D2R + s.slide * 0.35;
     const face = V(Math.sin(hipYaw), 0, Math.cos(hipYaw)), hip = V(0, hy + by_ * 0.2, -0.01 + push * 0.13).addScaledVector(face, -0.012 - 0.165 * cr); hip.z -= 0.05 * cr * fast;
-    const leanA = -s.lean * 0.62; // whole-body lean about the travel axis, feet stay planted
+    // a stumble: hips and shoulders sway against each other while the arms windmill for balance
+    const wb = (p.wob ?? 0) * (bail ? 0 : 1), tip = Math.sin(t * 13) * wb, leanA = -s.lean * 0.62 + tip * 0.2; // whole-body lean about the travel axis, feet stay planted
     const LQ = rot(Zv, leanA); hip.applyQuaternion(LQ); hip.x += wob;
     const pitchB = lerp(0.02, 0.86, cr) + push * 0.3 + (p.air ? -0.05 : 0);
     let dHip = LQ.clone().multiply(rot(Yv, hipYaw)).multiply(rot(X, pitchB * 0.6)), chestYaw = lerp(lerp(lerp(-44, -20, fast), -98, s.fak), -8, push) * D2R + s.steer * -0.28 + s.slide * 0.25;
-    let dChest = LQ.clone().multiply(rot(Yv, chestYaw)).multiply(rot(X, pitchB * 1.02)).multiply(rot(Zv, wob * 2 + s.steer * 0.16 + s.slide * -0.22));
+    let dChest = LQ.clone().multiply(rot(Yv, chestYaw)).multiply(rot(X, pitchB * 1.02)).multiply(rot(Zv, wob * 2 + s.steer * 0.16 + s.slide * -0.22 - tip * 0.42));
     const headYaw = lerp(-10, -158, s.fak) * D2R - s.steer * 0.35, headMax = clamp(headYaw - chestYaw, -1.25, 1.25);
     let dHead = LQ.clone().multiply(rot(Yv, chestYaw + headMax)).multiply(rot(X, 0.02 + cr * 0.1 + (p.air && p.vy < 0 ? 0.25 : 0)));
     // --- off the board: feet on the ground, board parked alongside, body driven by the beat
@@ -147,6 +159,7 @@ export class SkaterRig {
     const a = s.arms, sw = push * Math.sin(p.pushT * Math.PI * 2);
     const A = this.skinny, tl = V(lerp(0.26, 0.93, a) * A, lerp(-0.86, -0.06, a) * A + 0.05 * cr, lerp(0.2, 0.16, a) * A), tr = V(-lerp(0.26, 0.93, a) * A, lerp(-0.86, 0.02, a) * A + 0.05 * cr, lerp(0.18, 0.02, a) * A);
     tl.x += s.steer * 0.08; tl.y -= s.steer * 0.12; tr.y += s.steer * 0.12; tl.z += sw * 0.32; tr.z -= sw * 0.34; tl.y += wob * 3; tr.y -= wob * 3;
+    if (wb > 0) { const c = Math.cos(t * 13), k = Math.min(1, wb * 1.6); tl.lerp(V(0.82 * A, (0.25 + 0.6 * tip) * A, 0.35 * c * A), k); tr.lerp(V(-0.82 * A, (0.25 - 0.6 * tip) * A, -0.35 * c * A), k); }
     tl.y += s.lift * 0.3 * A; tr.y += s.lift * 0.38 * A; tl.z += s.lift * 0.12 * A; // arms are thrown up with the pop and pushed down by the landing
     if (D) { tl.lerp(V(D.L[0] * A, D.L[1] * A, D.L[2] * A), pw); tr.lerp(V(D.R[0] * A, D.R[1] * A, D.R[2] * A), pw); } else if (p.cheer) { tl.lerp(V(0.25, 0.5 + Math.sin(t * 7) * 0.05, 0.1), p.cheer); tr.lerp(V(-0.25, 0.5 + Math.cos(t * 7) * 0.05, 0.1), p.cheer); }
     const sh = (side: string) => this.fk(`${side}_shoulder`).P.clone().add(V(side === 'L' ? 0.09 : -0.09, 0, 0).applyQuaternion(dChest));
@@ -162,5 +175,6 @@ export class SkaterRig {
     for (const h of ['L', 'R']) this.set(`${h}_hand`, this.b[`${h}_fore`].R.clone().multiply(rot(Zv, (h === 'L' ? 1 : -1) * (0.12 + 0.22 * a))));
     // --- hair and cloth feel the apparent wind
     this.gust.value = damp(this.gust.value, clamp(p.speed / 22 + (p.air ? 0.2 : 0)), 4, dt); const w = V(0, p.air ? -p.vy * 0.5 : 0, -(p.fakie ? -1 : 1) * Math.max(p.speed, 0)).applyQuaternion(this.root.quaternion); w.x += 0.9 + Math.sin(t * 0.7) * 0.6; const hd = this.b.head; this.hair.update(dt, hd.P, hd.R, this.root.quaternion, w, t);
+    if (this.drape) this.drape.update(dt, this.b.L_arm.P, this.b.R_arm.P, this.b.neck.P, this.b.upperChest.R, this.b.hips.P, this.root.quaternion.clone().multiply(this.body.quaternion), w, t);
   }
 }

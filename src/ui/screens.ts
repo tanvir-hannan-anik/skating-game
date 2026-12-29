@@ -1,24 +1,18 @@
 import type { Member, RoomView } from '../../shared/protocol';
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../shared/protocol';
 import { SEASONS, type Season } from '../core/weather';
-import { CHARS, isRider, outfits, wear, type CharId, type Outfit } from '../skater/wardrobe';
+import { CHARS, dressUp, extrasOf, isRider, wear, type CharId, type Outfit } from '../skater/wardrobe';
+import { readLook } from '../skater/wardrobe-items';
+import { ownedOutfits } from './closet';
 import { clock, el, seg } from './ui';
 
 const dots = (o: Outfit) => el('i', { class: 'fit', style: `--a:${o.dots[0]};--b:${o.dots[1]}` });
 const tint = (r: string) => CHARS.find((c) => c.id === r)?.tint ?? '#fff';
 export const isTyping = () => document.activeElement?.tagName === 'INPUT';
 
-export interface DressHooks { pick(o: Outfit): void; spin(d: number): void; done(): void; click(): void }
-/** Full-screen wardrobe around the live rider. */
-export function wardrobe(rider: CharId, current: Outfit, h: DressHooks, doneLabel = 'Wear this') {
-  let who = rider, fit = current; const people = el('div', { class: 'people', role: 'group', 'aria-label': 'Rider' }), grid = el('div', { class: 'fits', role: 'group', 'aria-label': 'Outfit' }), title = el('h2', {}), line = el('p', { class: 'dim' });
-  const draw = () => { const c = CHARS.find((x) => x.id === who)!; title.textContent = c.name; line.textContent = c.line; people.replaceChildren(...CHARS.map((x) => el('button', { class: 'chip', 'aria-pressed': x.id === who, style: `--c:${x.tint}`, onclick: () => { if (x.id === who) return; h.click(); who = x.id; fit = wear(who, localStorage.getItem(`ember.fit.${who}`)); h.pick(fit); draw(); } }, el('i'), x.name))); grid.replaceChildren(...outfits(who).map((o) => el('button', { class: 'fitcard', 'aria-pressed': o.id === fit.id, onclick: () => { h.click(); fit = o; h.pick(o); draw(); } }, dots(o), el('span', {}, o.name)))); };
-  draw(); const s = el('div', { class: 'screen dress' }, el('div', { class: 'turn', 'aria-hidden': 'true' }), el('div', { class: 'side' }, title, line, people, grid, el('button', { class: 'btn hot', 'data-first': true, onclick: h.done }, doneLabel)), el('p', { class: 'hint' }, 'Drag to turn')); const t = s.querySelector('.turn') as HTMLElement; let x = 0, on = false;
-  t.addEventListener('pointerdown', (e) => { on = true; x = e.clientX; t.setPointerCapture(e.pointerId); }); t.addEventListener('pointermove', (e) => { if (on) { h.spin((x - e.clientX) * 0.009); x = e.clientX; } }); for (const n of ['pointerup', 'pointercancel']) t.addEventListener(n, () => (on = false)); return s;
-}
 /** Two-dimensional outfit picker used inside a room, where the 3D scene belongs to everyone. */
 export function quickFit(rider: CharId, id: string, pick: (r: CharId, o: Outfit) => void, close: () => void) {
-  let who = rider, cur = id; const box = el('div', { class: 'stack' }); const draw = () => box.replaceChildren(el('div', { class: 'people' }, ...CHARS.map((c) => el('button', { class: 'chip', 'aria-pressed': c.id === who, style: `--c:${c.tint}`, onclick: () => { who = c.id; const o = wear(who, localStorage.getItem(`ember.fit.${who}`)); cur = o.id; pick(who, o); draw(); } }, el('i'), c.name))), el('div', { class: 'fits' }, ...outfits(who).map((o) => el('button', { class: 'fitcard', 'aria-pressed': o.id === cur, onclick: () => { cur = o.id; pick(who, o); draw(); } }, dots(o), el('span', {}, o.name))))); draw();
+  let who = rider, cur = wear(rider, id); const box = el('div', { class: 'stack' }); const draw = () => box.replaceChildren(el('div', { class: 'people' }, ...CHARS.map((c) => el('button', { class: 'chip', 'aria-pressed': c.id === who, style: `--c:${c.tint}`, onclick: () => { who = c.id; cur = wear(who, localStorage.getItem(`ember.fit.${who}`)); pick(who, cur); draw(); } }, el('i'), c.name))), el('div', { class: 'fits' }, ...ownedOutfits(who).map((o) => el('button', { class: 'fitcard', 'aria-pressed': o.id === readLook(cur.id).id, onclick: () => { cur = dressUp(o, extrasOf(cur)); pick(who, cur); draw(); } }, dots(o), el('span', {}, o.name))))); draw();
   return el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Your rider'), box, el('button', { class: 'btn hot', style: 'margin-top:18px', 'data-first': true, onclick: close }, 'Done')));
 }
 export interface LobbyHooks { name(n: string): void; fit(): void; ready(v: boolean): void; season(s: Season): void; start(): void; kick(slot: number): void; leave(): void; copied(): void }

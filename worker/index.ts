@@ -13,11 +13,11 @@ async function config(env: Env) { if (memo && Date.now() - memo.at < 20_000) ret
 async function scores(req: Request, env: Env, u: URL, ip: string) {
   const sql = neon(env.DATABASE_URL);
   if (req.method === 'GET') { const mode = u.searchParams.get('mode'); if (mode !== 'race' && mode !== 'park') return json({ error: 'Unknown mode.' }, 400); // one row per name: their best
-    return json({ scores: await sql`SELECT name, score, rider, time_ms FROM (SELECT DISTINCT ON (lower(name)) name, score, rider, time_ms, created_at FROM scores WHERE mode = ${mode} ORDER BY lower(name), score DESC, created_at) t ORDER BY score DESC, created_at LIMIT 10` }); }
+    return json({ scores: await sql`SELECT name, score, rider, time_ms, avatar FROM (SELECT DISTINCT ON (lower(name)) name, score, rider, time_ms, avatar, created_at FROM scores WHERE mode = ${mode} ORDER BY lower(name), score DESC, created_at) t ORDER BY score DESC, created_at LIMIT 10` }); }
   if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, { allow: 'GET, POST' });
   if (!(await env.POSTS.limit({ key: ip })).success) return json({ error: 'Too many posts. Wait a minute.' }, 429); if (!(await config(env)).settings.leaderboard) return json({ error: 'The leaderboard is closed right now.' }, 403);
-  const text = await req.text(); if (text.length > 1000) return json({ error: 'Too large.' }, 413); let body: unknown; try { body = JSON.parse(text); } catch { return json({ error: 'Send a JSON body.' }, 400); } const s = parseScore(body); if (typeof s === 'string') return json({ error: s }, 400);
-  await sql`INSERT INTO scores (mode, name, rider, score, time_ms, coins) VALUES (${s.mode}, ${s.name}, ${s.rider}, ${s.score}, ${s.time_ms}, ${s.coins})`; const [r] = await sql`SELECT 1 + count(DISTINCT lower(name))::int AS rank FROM scores WHERE mode = ${s.mode} AND score > ${s.score} AND lower(name) <> lower(${s.name})`; return json({ rank: r.rank }, 201);
+  const text = await req.text(); if (text.length > 14_000) return json({ error: 'Too large.' }, 413); let body: unknown; try { body = JSON.parse(text); } catch { return json({ error: 'Send a JSON body.' }, 400); } const s = parseScore(body); if (typeof s === 'string') return json({ error: s }, 400);
+  await sql`INSERT INTO scores (mode, name, rider, score, time_ms, coins, avatar) VALUES (${s.mode}, ${s.name}, ${s.rider}, ${s.score}, ${s.time_ms}, ${s.coins}, ${s.avatar})`; const [r] = await sql`SELECT 1 + count(DISTINCT lower(name))::int AS rank FROM scores WHERE mode = ${s.mode} AND score > ${s.score} AND lower(name) <> lower(${s.name})`; return json({ rank: r.rank }, 201);
 }
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {

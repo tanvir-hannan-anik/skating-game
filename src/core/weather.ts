@@ -19,6 +19,8 @@ export const RACE: Record<Season, Look> = {
   rain: { sky: 'rain', sun: S(-60, 50), key: 0xd5e4f0, keyI: 1.5, glow: [0.6, 0.68, 0.74], hemi: [0xc6d8e6, 0x5f7660, 1.9], fog: [0.47, 0.56, 0.63], fogD: 0.0014, mist: 1, skyK: 0.95, env: 1.0, leaves: WETG, pine: true, ground: 'leafy_grass', groundTint: 0x86b066, far: [0x3b6a42, 0x35603e, 0x75837f], grass: [0x2f6a34, 0x7fb85a], grassK: 1, falling: 0.18, litter: 0.12,
     wet: 1, puddles: 1.15, rain: 1, water: 0x3f6470, shafts: 0, cloud: 0, dust: 0xaebcc4, ambLeaf: [0.5, 0.56, 0.55], grade: { lo: [0.95, 0.99, 1.08], hi: [0.99, 1.01, 1.02], sat: 1.06, con: 0.22, bloom: 0.5, exposure: 1.06, ao: 1.8 } },
 };
+/** A stadium after dark: floodlights and neon carry the scene, the season still decides rain and puddles. */
+export const atNight = (l: Look): Look => ({ ...l, sky: 'sunset', sun: S(-120, 52), key: 0xc4d4ff, keyI: 2.3, glow: [0.55, 0.62, 0.95], hemi: [0x6470b8, 0x40304a, 0.95], fog: [0.045, 0.05, 0.12], fogD: Math.max(l.fogD, 0.0032), mist: l.mist * 0.5, skyK: 0.13, env: 0.55, cloud: 0, shafts: 0, dust: 0x8a90b0, ambLeaf: [0.2, 0.2, 0.32], water: 0x101a3a, grade: { lo: [0.94, 0.95, 1.12], hi: [1.02, 0.99, 1.04], sat: 1.22, con: 0.24, bloom: 0.95, exposure: 1.25, ao: 1.8 } });
 /** The stadium keeps its own light but obeys the same weather rules. */
 export const PARK: Record<Season, Look> = {
   clear: { ...RACE.clear, sun: S(-128, 44), fog: [0.5, 0.68, 0.84], fogD: 0.0016, grade: { ...RACE.clear.grade, exposure: 0.92, sat: 1.12 } },

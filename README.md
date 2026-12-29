@@ -32,7 +32,7 @@ Riders carry their own light and are shown in fixed on-screen colours: `src/core
 
 ## Music
 
-`shared/music.ts` lists the songs in `public/assets/music` with their licences (credits in `public/licences.txt`; CC BY songs must stay credited there). `src/core/music.ts` always plays the theme (`THEME`, no singing); songs from the list only play when a player picks one. The admin page "Music" switches music and the players' song list on or off, hides songs and uploads new ones; uploads live in the `SongBox` Durable Object (`worker/songs.ts`) and are served from `/api/song/<id>`. Songs are left out of the offline pack.
+`shared/music.ts` lists the songs in `public/assets/music` with their licences (credits in `public/licences.txt`; CC BY songs must stay credited there). `src/core/music.ts` always plays the theme (`THEME`, no singing); songs from the list only play when a player picks one. Music starts when a game begins (`enter`) and stops when the player leaves it (`leave`); background music and songs each have a player switch. Water sounds are built in `src/core/water.ts`. The admin page "Music" switches music and the players' song list on or off, hides songs and uploads new ones; uploads live in the `SongBox` Durable Object (`worker/songs.ts`) and are served from `/api/song/<id>`. Songs are left out of the offline pack.
 
 ## Neon Run (open city)
 

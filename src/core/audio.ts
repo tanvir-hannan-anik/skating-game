@@ -1,3 +1,4 @@
+import { flow, plunge } from './water';
 /** Fully synthesised sound: no audio files to download. */
 export class Sound {
   private c?: AudioContext; private out!: GainNode; private nb!: AudioBuffer;
@@ -13,19 +14,22 @@ export class Sound {
     this.nb = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.nb.getChannelData(0); let b = 0;
     for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b = b * 0.96 + w * 0.04; d[i] = w * 0.45 + b * 2.2; }
-    this.roll = this.loop('bandpass', 420, 0.7); this.wind = this.loop('lowpass', 500, 0.4); this.grindN = this.loop('bandpass', 2600, 3); this.rainN = this.loop('highpass', 1800, 0.3); this.waterN = this.loop('bandpass', 1500, 0.5);
+    this.roll = this.loop('bandpass', 420, 0.7); this.wind = this.loop('lowpass', 500, 0.4); this.grindN = this.loop('bandpass', 2600, 3); this.rainN = this.loop('highpass', 1800, 0.3); this.waterN = this.loop('lowpass', 900, 0.3, this.clip(flow));
   }
-  private loop(type: BiquadFilterType, f: number, q: number) {
+  private clip(make: (rate: number) => Float32Array) { const d = make(this.c!.sampleRate), b = this.c!.createBuffer(1, d.length, this.c!.sampleRate); b.getChannelData(0).set(d); return b; }
+  /** a run is on; without one there is nothing to hear */ live = true; /** music is playing: water steps back so the two blend */ under = false;
+  private loop(type: BiquadFilterType, f: number, q: number, buf = this.nb) {
     const c = this.c!, s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = this.nb; s.loop = true; fl.type = type; fl.frequency.value = f; fl.Q.value = q; g.gain.value = 0;
+    s.buffer = buf; s.loop = true; fl.type = type; fl.frequency.value = f; fl.Q.value = q; g.gain.value = 0;
     s.connect(fl).connect(g).connect(this.out); s.start(0, Math.random()); return { g, f: fl };
   }
   /** Continuous layers; call every frame. */
   layers(speed: number, ground: boolean, grind: boolean, slide: boolean, rain = 0, water = 0) {
+    if (!this.live) { speed = rain = water = 0; ground = grind = slide = false; }
     if (!this.c) return; const t = this.c.currentTime, v = Math.min(speed / 20, 1.3);
     this.roll!.g.gain.setTargetAtTime(ground && !grind ? 0.05 + v * 0.34 : 0, t, 0.04); this.roll!.f.frequency.setTargetAtTime(260 + v * 620 + (slide ? 900 : 0), t, 0.08);
     this.wind!.g.gain.setTargetAtTime(v * v * 0.32, t, 0.2); this.wind!.f.frequency.setTargetAtTime(280 + v * 700, t, 0.2);
-    this.rainN!.g.gain.setTargetAtTime(rain * 0.2, t, 0.4); this.waterN!.g.gain.setTargetAtTime(Math.max(water, rain * 0.25) * v * 0.42, t, 0.05);
+    this.rainN!.g.gain.setTargetAtTime(rain * (this.under ? 0.12 : 0.17), t, 0.4); { const wet = Math.max(water, rain * 0.2) * Math.min(v, 1) * (this.under ? 0.13 : 0.2), g = this.waterN!.g.gain; g.setTargetAtTime(wet, t, wet > this.wet ? 0.12 : 0.3); this.wet = wet; this.waterN!.f.frequency.setTargetAtTime(520 + v * 480, t, 0.2); }
     this.grindN!.g.gain.setTargetAtTime(grind ? 0.5 : slide ? 0.24 : 0, t, 0.03);
   }
   quiet() { this.layers(0, false, false, false); }
@@ -44,7 +48,9 @@ export class Sound {
   land(k = 1) { this.hit(0.13, 480, 1.1 * k); this.tone(105, 0.14, 0.45 * k, 0, 'sine', 50); }
   push() { this.hit(0.16, 900, 0.22, 'bandpass', 0.6); }
   coin(n = 0) { const p = 1 + (n % 8) * 0.06; this.tone(1180 * p, 0.12, 0.16, 0, 'triangle'); this.tone(1770 * p, 0.28, 0.14, 0.06, 'triangle'); }
-  splash(k = 1) { this.hit(0.42, 1300, 1.1 * k, 'bandpass', 0.4); this.hit(0.25, 420, 0.8 * k, 'lowpass'); }
+  private wet = 0; private plungeB?: AudioBuffer; private plungeAt = -9;
+  /** Rolling into water. Puddle after puddle stays gentle: each one that follows closely is quieter. */
+  splash(k = 1) { const c = this.c; if (!c || !this.live) return; const t = c.currentTime, gap = t - this.plungeAt; if (gap < 0.18) return; this.plungeAt = t; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.plungeB ??= this.clip(plunge); s.playbackRate.value = 0.88 + Math.random() * 0.24; f.type = 'lowpass'; f.frequency.value = 750 + 650 * k; g.gain.value = (0.16 + 0.2 * k) * (this.under ? 0.6 : 0.9) * Math.min(1, 0.45 + gap * 0.3); s.connect(f).connect(g).connect(this.out); s.start(); }
   crash() { this.hit(0.4, 260, 1.8, 'lowpass'); this.tone(120, 0.3, 0.6, 0, 'square', 40); }
   /** hollow plastic */ cone() { this.hit(0.06, 300, 0.7); this.hit(0.05, 900, 0.25); }
   knock() { this.hit(0.09, 700, 1.0); }
@@ -65,18 +71,15 @@ export class Sound {
   private wail?: { g: GainNode; o: OscillatorNode; l: OscillatorNode };
   /** Police siren, 0 silent to 1 right behind you. */
   siren(k: number) {
-    const c = this.c; if (!c) return; if (!this.wail) { if (k <= 0) return; const o = c.createOscillator(), l = c.createOscillator(), m = c.createGain(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 900; l.frequency.value = 0.42; m.gain.value = 360; l.connect(m).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 0.8; g.gain.value = 0; o.connect(f).connect(g).connect(this.out); o.start(); l.start(); this.wail = { g, o, l }; } this.wail.g.gain.setTargetAtTime(k * k * 0.13, c.currentTime, 0.15);
+    const c = this.c; if (!c) return; if (!this.live) k = 0; if (!this.wail) { if (k <= 0) return; const o = c.createOscillator(), l = c.createOscillator(), m = c.createGain(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 900; l.frequency.value = 0.42; m.gain.value = 360; l.connect(m).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 0.8; g.gain.value = 0; o.connect(f).connect(g).connect(this.out); o.start(); l.start(); this.wail = { g, o, l }; } this.wail.g.gain.setTargetAtTime(k * k * 0.13, c.currentTime, 0.15);
   }
   /** ratchet of a handcuff */ cuff() { for (let i = 0; i < 4; i++) setTimeout(() => this.hit(0.03, 4200 + i * 300, 0.5, 'bandpass', 4), i * 38); this.tone(2300, 0.09, 0.05, 0.16, 'triangle', 1700); }
   /** car door */ door(shut = true) { this.hit(0.05, 2400, 0.35); if (shut) { this.hit(0.16, 140, 2.2, 'lowpass'); this.hit(0.07, 620, 0.7); } }
   thunder() { if (!this.c) return; this.hit(0.5, 1800, 0.9, 'lowpass'); setTimeout(() => { this.hit(3.4, 150, 3.2, 'lowpass', 0.4); this.hit(2.2, 420, 0.8, 'lowpass', 0.3); }, 350); }
-  private hum?: { g: GainNode; f: BiquadFilterNode }; private beatAt = 0; private step = 0; /** real music is playing, so the synth pulse stays out of the way */ song = false;
-  /** The city's own noise and a quiet synth pulse under it. `music` 0 switches the pulse off. */
-  street(noise: number, music: number) {
-    const c = this.c; if (!c) return; this.hum ??= this.loop('lowpass', 210, 0.3); this.hum.g.gain.setTargetAtTime(noise * 0.16, c.currentTime, 0.4); if (music <= 0 || this.song) { this.beatAt = 0; return; } const T = 60 / 104 / 4; if (this.beatAt < c.currentTime) { this.beatAt = c.currentTime + 0.05; }
-    while (this.beatAt < c.currentTime + 0.25) { const n = this.step++, at = this.beatAt - c.currentTime, bar = Math.floor(n / 16) % 8, root = [55, 55, 43.65, 43.65, 65.41, 65.41, 49, 49][bar]; if (n % 2 === 0) this.tone(root * (n % 8 === 6 ? 2 : 1), T * 1.7, 0.075 * music, at, 'sawtooth'); if (n % 8 === 0) this.tone(118, 0.16, 0.26 * music, at, 'sine', 42); if (bar % 2 && n % 3 === 0) this.tone(root * [8, 12, 9.52, 16][n % 4], 0.22, 0.022 * music, at, 'triangle'); this.beatAt += T; }
-  }
-  /** Stop everything that belongs to the city. */ hush() { this.siren(0); this.street(0, 0); }
+  private hum?: { g: GainNode; f: BiquadFilterNode };
+  /** The city's own noise. */
+  street(noise: number) { const c = this.c; if (!c) return; if (!this.hum) { if (noise <= 0) return; this.hum = this.loop('lowpass', 210, 0.3); } this.hum.g.gain.setTargetAtTime(this.live ? noise * 0.16 : 0, c.currentTime, 0.4); }
+  /** Stop everything that belongs to the city. */ hush() { this.siren(0); this.street(0); }
   suspend() { void this.c?.suspend(); }
   resume() { void this.c?.resume(); }
 }

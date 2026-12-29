@@ -6,6 +6,7 @@ export interface Quality {
   tier: Tier; dpr: number; /** texels per cascade */ shadow: number; /** metres covered by cascaded shadows */ shadowDist: number; /** redraw the shadow map every n frames */ shadowEvery: number; ao: boolean; /** SMAA, otherwise the cheaper FXAA */ smaa: boolean; /** 11-bit HDR buffers: half the memory traffic, no alpha */ thin: boolean; msaa: number; dof: boolean;
   leaves: number; litter: number; trees: number; aniso: number; far: number; texScale: number; lod: number; /** metres of road drawn ahead */ view: number; /** distance at which trees become cards */ card: number;
   /** planar mirror height as a fraction of the screen. Never 0: wet roads without reflections look broken. */ mirror: number; mirrorMsaa: number; /** redraw the mirror every n frames */ mirrorEvery: number; ripples: number; grass: number; lawn: number; rain: number; shafts: number;
+  /** eight-bit buffers, for devices that cannot draw into anything finer */ flat?: boolean;
   /** largest side of a rider's texture */ skin?: number; /** strength of the final sharpening; it also sharpens flicker, so low resolutions get less */ sharp?: number;
 }
 export const TIERS: Record<Tier, Quality> = {

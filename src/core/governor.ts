@@ -13,6 +13,7 @@ export class Governor {
   /** `fixed`: the player chose this tier. Then it only steps in when the game would be unplayable, and nothing is remembered.
    *  Starts where this device settled last time, so a race never opens with a few slow seconds. */
   constructor(public tier: Tier, private base: Quality, integrated = false, private fixed = false, private top: Tier = 'ultra') { if (fixed) return; const [t, l] = (localStorage.getItem(LEVEL) ?? '').split(':'); this.level = t === tier ? Math.min(STEPS.length, Math.max(0, Number(l) || 0)) : integrated ? START : 0; }
+  /** Buffer settings that turned out not to work here must stay off when the level changes. */ rebase(q: Partial<Quality>) { Object.assign(this.base, q); }
   private keep() { if (!this.fixed) localStorage.setItem(LEVEL, `${this.tier}:${this.level}`); }
   /** The processor, not the graphics chip, sets the pace: giving up sharpness would cost looks and win nothing. */ busy = false; private work = 0;
   apply(q: Quality, d: Dials) { Object.assign(q, this.base); d.scale = 1; d.ao = d.shafts = true; for (let i = 0; i < this.level; i++) STEPS[i](q, d); if (this.busy) d.scale = Math.max(d.scale, 0.86); }

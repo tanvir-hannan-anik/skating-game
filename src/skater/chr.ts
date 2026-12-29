@@ -90,13 +90,13 @@ export function animeMaterial(map: T.Texture, gust: Gust, wet: { value: number }
       .replace('#include <opaque_fragment>', `{
         // Riders carry their own soft key light, fixed to the camera. Season and time of day may cast a light shadow on cloth, never on the face.
         float part=vFx.x*255./60.; float gl=vFx.y; vec3 K=vec3(-.34,.62,.707), E=normalize(vViewPosition), H=normalize(K+E), Nn=normalize(normal), up=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);
-        vec3 base=diffuseColor.rgb, c; float kd=dot(Nn,K), nh=max(dot(Nn,H),0.), nv=max(dot(Nn,E),0.), rim=pow(1.-nv,3.2), lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(base*uSunCol,vec3(.33)),.02)*.55,0.,1.);
+        vec3 base=diffuseColor.rgb, c; float kd=dot(Nn,K), nh=max(dot(Nn,H),0.), nv=clamp(dot(Nn,E),0.,1.), rim=pow(1.-nv,3.2), lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(base*uSunCol,vec3(.33)),.02)*.55,0.,1.);
         if(part>2.5) c=base; else if(part<.5) c=base*mix(vec3(.9,.77,.76),vec3(1.),smoothstep(-.15,.3,kd));
         else if(part<1.5){ // coated fabric: a broad soft sheen, a tight highlight, bright grazing edge
           float g=max(gl,uWet*.9), v=.5*smoothstep(-.12,.06,kd)+.5*smoothstep(.3,.5,kd); c=base*mix(vec3(.56,.54,.66),vec3(1.),v)*mix(.87,1.,lit);
           c+=(smoothstep(.72,.98,nh)*.07+smoothstep(.955,.985,nh)*.2)*g*(.4+.6*lit)+mix(base,vec3(1.),.4)*rim*(.08+.2*g)*(.35+.65*smoothstep(-.2,.7,dot(Nn,up))); }
         else { // hair: ring highlight that slides with the view
-          vec3 T0=normalize(cross(Nn,cross(up,Nn))+Nn*.12); float th=dot(T0,H), ring=pow(max(0.,sqrt(1.-th*th)),70.); c=base*mix(vec3(.62,.58,.7),vec3(1.),smoothstep(-.1,.35,kd)); c+=mix(base,vec3(1.),.5)*smoothstep(.25,.75,ring)*.16+base*rim*.35; }
+          vec3 T0=normalize(cross(Nn,cross(up,Nn))+Nn*.12); float th=dot(T0,H), ring=pow(max(0.,sqrt(max(0.,1.-th*th))),70.); c=base*mix(vec3(.62,.58,.7),vec3(1.),smoothstep(-.1,.35,kd)); c+=mix(base,vec3(1.),.5)*smoothstep(.25,.75,ring)*.16+base*rim*.35; }
         outgoingLight=onScreen(c)+gFx; }
       #include <opaque_fragment>`);
   };

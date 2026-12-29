@@ -2,6 +2,7 @@ import * as T from 'three';
 import { EffectComposer, RenderPass, EffectPass, Effect, Pass, BloomEffect, SMAAEffect, SMAAPreset, FXAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect, EffectAttribute, BlendFunction, DepthOfFieldEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { THIN } from './mirror';
+import { bufferType, scrub } from './safe';
 import { keepColours } from './display';
 import type { Quality } from './quality';
 import type { SunLight } from 'three/examples/jsm/lights/SunLight.js';
@@ -14,10 +15,10 @@ class SpeedEffect extends Effect {
         vec2 d=uv-focus; d.x*=aspect; float r=length(d); float m=smoothstep(.2,.85,r)*amount;
         vec2 px=texelSize; 
         if(m<.003){ vec3 b=(texture2D(inputBuffer,uv+vec2(px.x,0.)).rgb+texture2D(inputBuffer,uv-vec2(px.x,0.)).rgb+texture2D(inputBuffer,uv+vec2(0.,px.y)).rgb+texture2D(inputBuffer,uv-vec2(0.,px.y)).rgb)*.25;
-          vec3 k=clamp(i.rgb-b,vec3(-.12),vec3(.12)); o=vec4(max(i.rgb+k*sharp,0.),i.a); return; }
+          vec3 k=clamp(i.rgb-b,vec3(-.12),vec3(.12)); o=vec4(max(i.rgb+k*sharp,0.),i.a); ${scrub('o')} return; }
         vec2 st=(uv-focus)*m*.062; float j=fract(sin(dot(uv,vec2(12.9898,78.233)))*43758.5453)-.5; vec3 c=vec3(0.);
         for(int n=0;n<SAMPLES;n++){ c+=min(texture2D(inputBuffer,uv-st*((float(n)+j)/float(SAMPLES))).rgb,vec3(12.)); }
-        o=vec4(c/float(SAMPLES),i.a); }`, {
+        o=vec4(c/float(SAMPLES),i.a); ${scrub('o')} }`, {
       attributes: EffectAttribute.CONVOLUTION, blendFunction: BlendFunction.SRC, defines: new Map([['SAMPLES', '9']]),
       uniforms: new Map<string, T.Uniform>([['amount', new T.Uniform(0)], ['focus', new T.Uniform(new T.Vector2(0.5, 0.45))], ['sharp', new T.Uniform(0.45)]]),
     });
@@ -67,7 +68,7 @@ export class Post {
   private speedFx = new SpeedEffect(); private gradeFx = new GradeEffect();
   constructor(private r: T.WebGLRenderer, scene: T.Scene, private cam: T.PerspectiveCamera, q: Quality, g: Grade, sunDir: T.Vector3, light: SunLight, shafts: number, glow: [number, number, number]) {
     r.toneMapping = T.NoToneMapping; r.toneMappingExposure = g.exposure; keepColours(g);
-    this.composer = new EffectComposer(r, { frameBufferType: T.HalfFloatType, multisampling: q.msaa });
+    this.composer = new EffectComposer(r, { frameBufferType: bufferType(q), multisampling: q.msaa });
     this.composer.addPass(new RenderPass(scene, cam));
     if (q.ao) {
       const ao: any = new N8AOPostPass(scene, cam);
@@ -83,13 +84,13 @@ export class Post {
     this.sharp = q.sharp ?? 0.22;
     const fx: Effect[] = [this.speedFx];
     if (sp) fx.push((this.shaftFx = new ShaftFx(sp.rt.texture, new T.Color(...glow), (this.shaftK = shafts * 1.9))));
-    fx.push(new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.6, intensity: g.bloom, radius: 0.78, levels: q.tier === 'lite' ? 3 : 7 }));
+    const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.6, intensity: g.bloom, radius: 0.78, levels: q.tier === 'lite' ? 3 : 7 }), lum = bloom.luminanceMaterial; lum.fragmentShader = lum.fragmentShader.replace('vec4 texel=texture2D(inputBuffer,vUv);', `highp vec4 texel=texture2D(inputBuffer,vUv); ${scrub('texel')}`); fx.push(bloom); // the bloom must never see a broken pixel: it would spread it over the screen
     fx.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.gradeFx, new VignetteEffect({ offset: 0.28, darkness: 0.5 }));
     this.composer.addPass(new EffectPass(cam, ...fx));
     this.composer.outputBuffer.samples = 0; // only the scene itself needs multisampling, not the full-screen passes after it
     if (!q.msaa || (q.thin && q.tier !== 'lite')) this.composer.addPass(new EffectPass(cam, q.smaa ? new SMAAEffect({ preset: SMAAPreset.HIGH }) : new FXAAEffect()));
     // last, because effects copy the buffer type when they are added and need alpha themselves
-    if (q.thin) for (const b of [this.composer.inputBuffer, this.composer.outputBuffer]) { Object.assign(b.texture, THIN); b.dispose(); }
+    if (q.thin && !q.flat) for (const b of [this.composer.inputBuffer, this.composer.outputBuffer]) { Object.assign(b.texture, THIN); b.dispose(); }
   }
   set(speedBlur: number, hurt: number, focus?: T.Vector2) {
     this.speedFx.uniforms.get('amount')!.value = speedBlur; this.speedFx.uniforms.get('sharp')!.value = this.sharp * (1 - 0.7 * Math.min(1, speedBlur / 0.5)); // sharpening a fast-moving picture only makes it sparkle

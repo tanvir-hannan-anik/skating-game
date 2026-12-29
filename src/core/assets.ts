@@ -146,7 +146,7 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
     }
     if (fx.grime) col += `{ float d=1.-smoothstep(0.,fxB.y,vWP.y-fxB.x+fxF(vWP.xz*1.7)*.5); diffuseColor.rgb*=1.-.42*d; }`;
     if (fx.lanes) {
-      col += `{ float l=abs(vMapUv.x*4.); float tr=0.; for(int i=0;i<4;i++){ float c=i==0?1.05:i==1?2.75:i==2?4.6:6.2; tr+=exp(-pow((l-c)/.38,2.)); } float n=fxF(vWP.xz*.4); diffuseColor.rgb*=1.-.2*tr*(.5+n)+.12*(n-.5); }`;
+      col += `{ float l=abs(vMapUv.x*4.); float tr=0.; for(int i=0;i<4;i++){ float c=i==0?1.05:i==1?2.75:i==2?4.6:6.2; float e=(l-c)/.38; tr+=exp(-e*e); } float n=fxF(vWP.xz*.4); diffuseColor.rgb*=1.-.2*tr*(.5+n)+.12*(n-.5); }`;
       rough += `roughnessFactor*=.86+.2*fxF(vWP.xz*.23);`;
     }
     if (fx.wet) {

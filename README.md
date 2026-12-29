@@ -54,6 +54,10 @@ Streets are planned on a straight grid (`grid.ts`) and then bent (`warp.ts`). Ru
 
 `src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route; all have the same length and drop, so scores compare. Bridge hill is built by `scenery.ts`. Sky coast (`coast.ts`), Red valley (`mesa.ts`, Monument Valley) and Riyadh highway (`riyadh.ts`, dunes then the city) are cel-shaded and share one workshop, `cel.ts`: vertex colours, no ground textures, few draw calls, light enough for weak phones. Their skies are painted by `tools/skypaint/paint.py`, their light is in `weather.ts`. To add a road: an id in `ROAD_IDS`, a heading, height and terrain in `track.ts`, looks in `ROAD_LOOKS`, a builder in `BUILD` (`mode.ts`), and `road-<id>.webp`. Online the host picks the road in the lobby. Cones tip over when hit (`tumble.ts`) and barely slow the rider.
 
+## Black screens
+
+GLSL leaves some maths undefined (`pow` of a negative number, `normalize` of a zero vector): one graphics chip gives a harmless value, another gives NaN, and the bloom spreads a single NaN pixel over the whole screen. `src/core/safe.ts` removes such pixels at the end of every built-in material and again before the bloom, tests at start that the wanted buffers really give a picture, and watches the finished picture while playing: if it stays black, the drawing chain is rebuilt with simpler buffers without leaving the race (remembered as `ember.plain` in local storage). In shaders write `x*x`, never `pow(x,2.)`; `tests/safe.test.ts` checks this.
+
 ## Background downloads
 
 `tools/pwa.ts` writes `pack.json` (every file with its size and hash) and `sw.js` after a build. `src/core/pack.ts` then fetches what the player will need next, one small file at a time: everything on Wi-Fi, about 9 MB on metered or unknown phone connections, nothing with data saver or 2G. Players can switch it off in Settings. Files are replaced by hash, so a deploy never leaves old art behind, and the game opens offline.

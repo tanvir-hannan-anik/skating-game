@@ -22,7 +22,7 @@ export class Ripples {
         void main(){ vec2 q=u+sh; vec4 c=texture2D(t,q); float in1=step(0.,q.x)*step(q.x,1.)*step(0.,q.y)*step(q.y,1.); c*=in1; float s=(texture2D(t,q+vec2(px,0.)).r+texture2D(t,q-vec2(px,0.)).r+texture2D(t,q+vec2(0.,px)).r+texture2D(t,q-vec2(0.,px)).r)*in1;
           float h=(s*.5-c.g)*.975; vec2 p=org+(u-.5)*w; for(int i=0;i<${SEGS};i++){ if(str[i]==0.) continue; vec2 a=seg[i].xy,b=seg[i].zw,ab=b-a; float k=clamp(dot(p-a,ab)/max(dot(ab,ab),1e-5),0.,1.); float d=length(p-a-ab*k); h+=str[i]*(smoothstep(.17,0.,d)-.55*smoothstep(.3,.14,d)*step(.0,d)); }
           if(rain>0.){ vec2 g=p*1.15, cl=floor(g); float r=h1(cl+floor(time*9.)*.37); if(r>.955){ vec2 o=fract(g)-.5-(vec2(h1(cl+time),h1(cl.yx-time))-.5)*.6; h-=rain*.24*(1.-smoothstep(.0,.09,length(o))); } }
-          float e=min(min(u.x,1.-u.x),min(u.y,1.-u.y)); h*=smoothstep(0.,.06,e); gl_FragColor=vec4(clamp(h,-1.5,1.5),c.r,0.,1.); }` });
+          float e=min(min(u.x,1.-u.x),min(u.y,1.-u.y)); h*=smoothstep(0.,.06,e); if((floatBitsToUint(h)&0x7f800000u)==0x7f800000u) h=0.; gl_FragColor=vec4(clamp(h,-1.5,1.5),c.r,0.,1.); }` });
     const quad = new T.Mesh(new T.PlaneGeometry(2, 2), this.m); quad.frustumCulled = false; this.s.add(quad); RIP.tWav.value ??= waves(); RIP.tRip.value = this.a.texture;
   }
   /** Drag something through the water: call every frame while it is wet, with k = 0 to lift it out. */

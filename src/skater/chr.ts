@@ -1,20 +1,27 @@
 import * as T from 'three';
 import { extrasOf, type Adj, type Hsv, type Outfit } from './wardrobe';
 import { CLOTHS, FABRICS, HAIRS } from './wardrobe-items';
+import TONES from './tones.json';
 import { U, type Assets } from '../core/assets';
+import { LOOK, LOOK_GLSL } from '../core/display';
 
 /** Packed character produced by tools/charlab: quantised vertices, three index lists (LOD0, LOD1, face features), skeleton, hair springs. */
 export interface Chr { geo: T.BufferGeometry; low: T.BufferGeometry; face: T.BufferGeometry; bones: { name: string; parent: number; pos: T.Vector3 }[]; springs: { root: number; stiff: number; drag: number }[] }
+/** Models are stored gzipped, less than half the size. Browsers without a built-in unpacker (before iOS 16.4) fetch a small one. */
+export async function gunzip(b: ArrayBuffer): Promise<ArrayBuffer> {
+  const h = new Uint8Array(b, 0, 2); if (h[0] !== 0x1f || h[1] !== 0x8b) return b; if (typeof DecompressionStream !== 'undefined') return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const u = (await import('three/examples/jsm/libs/fflate.module.js')).gunzipSync(new Uint8Array(b)); return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
+}
 const cache = new Map<string, Promise<Chr>>();
 export function loadChr(a: Assets, id: string) {
   let p = cache.get(id); if (!p) cache.set(id, (p = (async () => {
-    const buf = (await new T.FileLoader(a.manager).setResponseType('arraybuffer').loadAsync(`/assets/char/${id}.chr`)) as ArrayBuffer, hl = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))); let o = 4 + ((hl + 3) & ~3);
+    const buf = await gunzip((await new T.FileLoader(a.manager).setResponseType('arraybuffer').loadAsync(`/assets/char/${id}.chr`)) as ArrayBuffer), hl = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))); let o = 4 + ((hl + 3) & ~3);
     const take = <A,>(C: new (b: ArrayBuffer, o: number, n: number) => A, i: number, bytes: number) => { const r = new C(buf, o, h.lens[i]); o += (h.lens[i] * bytes + 3) & ~3; return r; };
     const P = take(Int16Array, 0, 2), N = take(Int8Array, 1, 1), UV = take(Uint16Array, 2, 2), SI = take(Uint8Array, 3, 1), SW = take(Uint8Array, 4, 1), A = take(Uint8Array, 5, 1), ix = [take(Uint16Array, 6, 2), take(Uint16Array, 7, 2), take(Uint16Array, 8, 2)], pos = new Float32Array(h.n * 3); for (let i = 0; i < h.n; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = (P[i * 4 + c] / 32767) * h.q;
     const at: Record<string, T.BufferAttribute> = { position: new T.BufferAttribute(pos, 3), normal: new T.BufferAttribute(N, 4, true), uv: new T.BufferAttribute(UV, 2, true), skinIndex: new T.BufferAttribute(SI, 4), skinWeight: new T.BufferAttribute(SW, 4, true), aFx: new T.BufferAttribute(A, 4, true) };
     const mk = (i: number) => { const g = new T.BufferGeometry(); for (const k in at) g.setAttribute(k, at[k]); g.setIndex(new T.BufferAttribute(ix[i], 1)); g.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.6); return g; };
     return { geo: mk(0), low: mk(1), face: mk(2), springs: h.springs, bones: h.bones.map((b: any[]) => ({ name: b[0], parent: b[1], pos: new T.Vector3(b[2], b[3], b[4]) })) };
-  })())); return p;
+  })())); p.catch(() => cache.delete(id)); return p;
 }
 export interface Tint { top: { value: T.Vector3 }; pants: { value: T.Vector3 }; hair: { value: T.Vector3 };
   /** solid dyes: rgb in display space, w = on */ dTop: { value: T.Vector4 }; dPants: { value: T.Vector4 }; dHair: { value: T.Vector4 }; /** average brightness of top, trousers and hair as painted, so a dye keeps folds and seams */ avg: { value: T.Vector3 }; /** animated fabric, animated hair */ fx: { value: T.Vector2 } }
@@ -24,9 +31,9 @@ const dye = (v: T.Vector4, hex: string) => { const n = parseInt(hex.slice(1) || 
 /** Everything the player chose, applied to a live rider without reloading it. */
 export function setLook(t: Tint, o: Outfit) { setTint(t, o.adj); const x = extrasOf(o); dye(t.dTop.value, CLOTHS[x.top].hex); dye(t.dPants.value, CLOTHS[x.pants].hex); dye(t.dHair.value, HAIRS[x.hair].hex); t.fx.value.set(FABRICS.find((f) => f.id === o.fabric)?.n ?? 0, HAIRS[x.hair].fx ?? 0); }
 const tones = new Map<string, T.Vector3>();
-/** Measures the painted brightness of each region by looking up the atlas under every vertex. */
+/** The painted brightness of each region: from tones.json for the built-in models, otherwise measured by looking up the atlas under every vertex. */
 export function measure(id: string, g: T.BufferGeometry, map: T.Texture): T.Vector3 {
-  let r = tones.get(id); if (r) return r; r = new T.Vector3(0.5, 0.5, 0.5); const img = map.image as CanvasImageSource | undefined; if (!img) return r;
+  let r = tones.get(id); if (r) return r; const known = (TONES as unknown as Record<string, [number, number, number]>)[id]; if (known) { tones.set(id, (r = new T.Vector3(...known))); return r; } r = new T.Vector3(0.5, 0.5, 0.5); const img = map.image as CanvasImageSource | undefined; if (!img) return r;
   const c = document.createElement('canvas'), n = 256; c.width = c.height = n; const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(img, 0, 0, n, n); const d = x.getImageData(0, 0, n, n).data, uv = g.attributes.uv, a = g.attributes.aFx, sum = [0, 0, 0], k = [0, 0, 0];
   for (let i = 0; i < uv.count; i++) { const part = Math.round((a.getX(i) * 255) / 60); if (part !== 1 && part !== 2) continue; const u = uv.getX(i), v = uv.getY(i), p = (Math.min(n - 1, Math.floor(v * n)) * n + Math.min(n - 1, Math.floor(u * n))) * 4; if (d[p + 3] < 128) continue; const j = part === 2 ? 2 : v > 0.5 && u > 0.5 ? 1 : 0; sum[j] += (d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11) / 255; k[j]++; }
   r.set(...(sum.map((s, i) => Math.max(0.06, k[i] ? s / k[i] : 0.5)) as [number, number, number])); tones.set(id, r); return r;
@@ -73,31 +80,32 @@ export function animeMaterial(map: T.Texture, gust: Gust, wet: { value: number }
   if (drape) m.defines = { DRAPE: 1 };
   if (face) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2; }
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uTime: U.time, uGust: gust, uSunDir: U.sunDir, uSunCol: U.sunColor, uWet: wet, tTop: tint.top, tPants: tint.pants, tHair: tint.hair, dTop: tint.dTop, dPants: tint.dPants, dHair: tint.dHair, uAvg: tint.avg, uFx: tint.fx });
+    Object.assign(s.uniforms, LOOK, { uTime: U.time, uGust: gust, uSunDir: U.sunDir, uSunCol: U.sunColor, uWet: wet, tTop: tint.top, tPants: tint.pants, tHair: tint.hair, dTop: tint.dTop, dPants: tint.dPants, dHair: tint.dHair, uAvg: tint.avg, uFx: tint.fx });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${WIND}${drape ? '\nattribute vec3 aRest;' : ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n vFx=aFx.xyz; vRest=${drape ? 'aRest' : 'position'}; transformed+=flutter(position,normal);`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFx; uniform vec3 uSunDir,uSunCol; uniform float uWet; vec3 gFx;\n' + TINT)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFx; uniform vec3 uSunDir,uSunCol; uniform float uWet; vec3 gFx;\n' + LOOK_GLSL + TINT)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>${drape ? '\n if(dot(normal,vViewPosition)<0.) normal=-normal;' : ''}`)
       .replace('#include <map_fragment>', `#include <map_fragment>\n gFx=vec3(0.); { float pt=vFx.x*255./60.; float nv0=abs(dot(normalize(vNormal),normalize(vViewPosition)));
         if(pt>1.5&&pt<2.5){ float l=dot(sqrt(diffuseColor.rgb),vec3(.3,.59,.11))/uAvg.z; if(uFx.y>.5) diffuseColor.rgb=livingHair(uFx.y,vRest,gFx)*clamp(.45+.55*l,.3,1.4); else diffuseColor.rgb=dyed(tint1(diffuseColor.rgb,tHair),dHair,uAvg.z); }
         else if(pt>.5&&pt<1.5){ bool legs=vMapUv.y>.5&&vMapUv.x>.5; float av=legs?uAvg.y:uAvg.x; vec4 dy=legs?dPants:dTop; float l=dot(sqrt(diffuseColor.rgb),vec3(.3,.59,.11))/av; if(uFx.x>.5&&dy.a<.5){ diffuseColor.rgb=fabric(uFx.x,vRest,nv0,clamp(.4+.6*l,.35,1.25),gFx); } else diffuseColor.rgb=dyed(tint1(diffuseColor.rgb,legs?tPants:tTop),dy,av); } }`)
       .replace('#include <opaque_fragment>', `{
-        float part=vFx.x*255./60.; float gl=vFx.y; vec3 L=normalize((viewMatrix*vec4(uSunDir,0.)).xyz), E=normalize(vViewPosition), H=normalize(L+E), Nn=normalize(normal);
-        vec3 base=diffuseColor.rgb; { vec3 id=reflectedLight.indirectDiffuse, am=id/max(base,vec3(.02)); outgoingLight+=(base*dot(am,vec3(.3,.5,.2))*vec3(1.03,.985,1.)-id)*.8; } /* grass bounce would turn skin and white cloth green */ float lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(base*uSunCol,vec3(.33)),.02)*.55,0.,1.);
-        float nh=max(dot(Nn,H),0.), nv=max(dot(Nn,E),0.), rim=pow(1.-nv,3.2); vec3 up=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);
-        if(part<.5||part>2.5){ outgoingLight=mix(outgoingLight*vec3(1.05,.9,.88),outgoingLight,smoothstep(.1,.6,lit)); outgoingLight+=base*vec3(1.,.55,.42)*rim*.22; if(part>2.5) outgoingLight+=base*.28; }
+        // Riders carry their own soft key light, fixed to the camera. Season and time of day may cast a light shadow on cloth, never on the face.
+        float part=vFx.x*255./60.; float gl=vFx.y; vec3 K=vec3(-.34,.62,.707), E=normalize(vViewPosition), H=normalize(K+E), Nn=normalize(normal), up=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);
+        vec3 base=diffuseColor.rgb, c; float kd=dot(Nn,K), nh=max(dot(Nn,H),0.), nv=max(dot(Nn,E),0.), rim=pow(1.-nv,3.2), lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(base*uSunCol,vec3(.33)),.02)*.55,0.,1.);
+        if(part>2.5) c=base; else if(part<.5) c=base*mix(vec3(.9,.77,.76),vec3(1.),smoothstep(-.15,.3,kd));
         else if(part<1.5){ // coated fabric: a broad soft sheen, a tight highlight, bright grazing edge
-          float g=max(gl,uWet*.9); outgoingLight+=uSunCol*(smoothstep(.72,.98,nh)*.16+smoothstep(.955,.985,nh)*.34)*g*lit; outgoingLight+=mix(base,vec3(1.),.45)*rim*(.2+.45*g)*(.35+.65*smoothstep(-.2,.7,dot(Nn,up))); outgoingLight*=1.-.14*uWet; outgoingLight+=gFx; }
+          float g=max(gl,uWet*.9), v=.5*smoothstep(-.12,.06,kd)+.5*smoothstep(.3,.5,kd); c=base*mix(vec3(.56,.54,.66),vec3(1.),v)*mix(.87,1.,lit);
+          c+=(smoothstep(.72,.98,nh)*.07+smoothstep(.955,.985,nh)*.2)*g*(.4+.6*lit)+mix(base,vec3(1.),.4)*rim*(.08+.2*g)*(.35+.65*smoothstep(-.2,.7,dot(Nn,up))); }
         else { // hair: ring highlight that slides with the view
-          vec3 T0=normalize(cross(Nn,cross(up,Nn))+Nn*.12); float th=dot(T0,H), ring=pow(max(0.,sqrt(1.-th*th)),70.); outgoingLight+=mix(base,vec3(1.),.5)*uSunCol*smoothstep(.25,.75,ring)*.34*(.3+.7*lit); outgoingLight+=base*rim*.7+gFx; }
-      }
+          vec3 T0=normalize(cross(Nn,cross(up,Nn))+Nn*.12); float th=dot(T0,H), ring=pow(max(0.,sqrt(1.-th*th)),70.); c=base*mix(vec3(.62,.58,.7),vec3(1.),smoothstep(-.1,.35,kd)); c+=mix(base,vec3(1.),.5)*smoothstep(.25,.75,ring)*.16+base*rim*.35; }
+        outgoingLight=onScreen(c)+gFx; }
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'anime2' + (face ? 1 : 0) + (drape ? 'd' : ''); return m;
+  m.customProgramCacheKey = () => 'anime3' + (face ? 1 : 0) + (drape ? 'd' : ''); return m;
 }
 export function outlineMaterial(map: T.Texture, gust: Gust) {
   const m = new T.MeshBasicMaterial({ map, side: T.BackSide, alphaTest: 0.5, color: 0x6a5a68 });
-  m.onBeforeCompile = (s) => { Object.assign(s.uniforms, { uTime: U.time, uGust: gust }); s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${WIND}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n vFx=aFx.xyz; vRest=position; transformed+=flutter(position,normal)+normal*.0026;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFx;').replace('#include <opaque_fragment>', 'outgoingLight*=outgoingLight*.8+.12;\n#include <opaque_fragment>'); };
-  m.customProgramCacheKey = () => 'anime-line'; return m;
+  m.onBeforeCompile = (s) => { Object.assign(s.uniforms, LOOK, { uTime: U.time, uGust: gust }); s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${WIND}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n vFx=aFx.xyz; vRest=position; transformed+=flutter(position,normal)+normal*.0026;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFx;\n' + LOOK_GLSL).replace('#include <opaque_fragment>', 'outgoingLight=onScreen(outgoingLight*(outgoingLight*.55+.1));\n#include <opaque_fragment>'); };
+  m.customProgramCacheKey = () => 'anime-line2'; return m;
 }
 const v1 = new T.Vector3(), v2 = new T.Vector3(), v3 = new T.Vector3(), q1 = new T.Quaternion(), q2 = new T.Quaternion();
 /** Verlet hair in world orientation, translation-free so 90 km/h does not tear it off the head. */

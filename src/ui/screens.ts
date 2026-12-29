@@ -3,7 +3,9 @@ import { MAX_PLAYERS, MIN_PLAYERS } from '../../shared/protocol';
 import { SEASONS, type Season } from '../core/weather';
 import { CHARS, dressUp, extrasOf, isRider, wear, type CharId, type Outfit } from '../skater/wardrobe';
 import { readLook } from '../skater/wardrobe-items';
-import { ownedOutfits } from './closet';
+import { ownedOutfits, ownedRiders } from './closet';
+import type { RoadId } from '../../shared/settings';
+import { ROADS } from '../race/roads';
 import { clock, el, seg } from './ui';
 
 const dots = (o: Outfit) => el('i', { class: 'fit', style: `--a:${o.dots[0]};--b:${o.dots[1]}` });
@@ -12,10 +14,10 @@ export const isTyping = () => document.activeElement?.tagName === 'INPUT';
 
 /** Two-dimensional outfit picker used inside a room, where the 3D scene belongs to everyone. */
 export function quickFit(rider: CharId, id: string, pick: (r: CharId, o: Outfit) => void, close: () => void) {
-  let who = rider, cur = wear(rider, id); const box = el('div', { class: 'stack' }); const draw = () => box.replaceChildren(el('div', { class: 'people' }, ...CHARS.map((c) => el('button', { class: 'chip', 'aria-pressed': c.id === who, style: `--c:${c.tint}`, onclick: () => { who = c.id; cur = wear(who, localStorage.getItem(`ember.fit.${who}`)); pick(who, cur); draw(); } }, el('i'), c.name))), el('div', { class: 'fits' }, ...ownedOutfits(who).map((o) => el('button', { class: 'fitcard', 'aria-pressed': o.id === readLook(cur.id).id, onclick: () => { cur = dressUp(o, extrasOf(cur)); pick(who, cur); draw(); } }, dots(o), el('span', {}, o.name))))); draw();
+  let who = rider, cur = wear(rider, id); const box = el('div', { class: 'stack' }); const draw = () => box.replaceChildren(el('div', { class: 'people' }, ...ownedRiders().map((c) => el('button', { class: 'chip', 'aria-pressed': c.id === who, style: `--c:${c.tint}`, onclick: () => { who = c.id; cur = wear(who, localStorage.getItem(`ember.fit.${who}`)); pick(who, cur); draw(); } }, el('i'), c.name))), el('div', { class: 'fits' }, ...ownedOutfits(who).map((o) => el('button', { class: 'fitcard', 'aria-pressed': o.id === readLook(cur.id).id, onclick: () => { cur = dressUp(o, extrasOf(cur)); pick(who, cur); draw(); } }, dots(o), el('span', {}, o.name))))); draw();
   return el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Your rider'), box, el('button', { class: 'btn hot', style: 'margin-top:18px', 'data-first': true, onclick: close }, 'Done')));
 }
-export interface LobbyHooks { name(n: string): void; fit(): void; ready(v: boolean): void; season(s: Season): void; start(): void; kick(slot: number): void; leave(): void; copied(): void }
+export interface LobbyHooks { name(n: string): void; fit(): void; ready(v: boolean): void; season(s: Season): void; road(r: RoadId): void; start(): void; kick(slot: number): void; leave(): void; copied(): void }
 /** Keeps its DOM between updates so typing a name or focusing a button survives other players' changes. */
 export class Lobby {
   root: HTMLElement; private list = el('ol', { class: 'crew' }); private foot = el('div', { class: 'stack' }); private name: HTMLInputElement; private state = el('p', { class: 'dim', role: 'status' }); private key = '';
@@ -31,7 +33,7 @@ export class Lobby {
     const row = (m: Member) => el('li', { class: m.online ? '' : 'off' }, el('i', { class: 'fit', style: `--a:${isRider(m.rider) ? wear(m.rider, m.outfit).dots[0] : tint(m.rider)};--b:${isRider(m.rider) ? wear(m.rider, m.outfit).dots[1] : '#fff'}` }), el('span', { class: 'who' }, el('b', {}, m.name, m.slot === you ? ' (you)' : ''), el('small', {}, `${CHARS.find((c) => c.id === m.rider)?.name ?? ''}${m.wins ? `, ${m.wins} ${m.wins > 1 ? 'wins' : 'win'}` : ''}`)), el('span', { class: 'tag' + (m.ready || m.slot === r.host ? ' ok' : '') }, !m.online ? 'Reconnecting' : m.slot === r.host ? 'Host' : m.ready ? 'Ready' : 'Not ready'), host && m.slot !== you && !busy && el('button', { class: 'x', 'aria-label': `Remove ${m.name}`, onclick: () => this.h.kick(m.slot) }, '×'));
     this.list.replaceChildren(...r.members.map(row), ...Array.from({ length: MAX_PLAYERS - r.members.length }, () => el('li', { class: 'empty' }, el('i', { class: 'fit none' }), el('span', { class: 'who' }, 'Open spot'))));
     const waiting = on.filter((m) => !m.ready && m.slot !== r.host).length, few = on.length < MIN_PLAYERS;
-    this.foot.replaceChildren(host ? el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Weather'), seg<Season>('Weather', SEASONS.filter((s) => this.seasons.includes(s.id)).map((s) => [s.id, s.name] as [Season, string]), r.season, (s) => this.h.season(s))) : el('p', { class: 'dim' }, `Weather: ${SEASONS.find((s) => s.id === r.season)?.name}`), el('div', { class: 'row' }, host ? el('button', { class: 'btn hot', disabled: few || busy, onclick: this.h.start }, 'Start race') : el('button', { class: me?.ready ? 'btn' : 'btn hot', disabled: busy, onclick: () => this.h.ready(!me?.ready) }, me?.ready ? 'Not ready' : "I'm ready"), el('button', { class: 'btn', onclick: this.h.leave }, 'Leave')));
+    this.foot.replaceChildren(host ? el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Road'), seg<RoadId>('Road', ROADS.map((x) => [x.id, x.name] as [RoadId, string]), r.road ?? 'hill', (x) => this.h.road(x))) : el('p', { class: 'dim' }, `Road: ${ROADS.find((x) => x.id === (r.road ?? 'hill'))?.name}`), host ? el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Weather'), seg<Season>('Weather', SEASONS.filter((s) => this.seasons.includes(s.id)).map((s) => [s.id, s.name] as [Season, string]), r.season, (s) => this.h.season(s))) : el('p', { class: 'dim' }, `Weather: ${SEASONS.find((s) => s.id === r.season)?.name}`), el('div', { class: 'row' }, host ? el('button', { class: 'btn hot', disabled: few || busy, onclick: this.h.start }, 'Start race') : el('button', { class: me?.ready ? 'btn' : 'btn hot', disabled: busy, onclick: () => this.h.ready(!me?.ready) }, me?.ready ? 'Not ready' : "I'm ready"), el('button', { class: 'btn', onclick: this.h.leave }, 'Leave')));
     this.state.textContent = !up ? 'Connection lost. Reconnecting.' : busy ? 'A race is running. You join the next one.' : few ? 'Waiting for one more rider.' : host ? (waiting ? `${waiting} ${waiting > 1 ? 'riders are' : 'rider is'} not ready yet. You can start anyway.` : 'Everyone is ready.') : 'The host starts the race.';
   }
 }

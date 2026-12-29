@@ -13,7 +13,7 @@ const CH = 120, V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 /** Matrix for something standing at track position (s,t), facing along the road (yaw adds). */
 export const onTrack = (s: number, t: number, h = 0, yaw = 0, tilt = true) => { const p = K.place(s, t, h, V()); return xf(p.x, p.y, p.z, Math.PI - K.heading(s) + yaw, tilt ? -Math.atan(K.slope(s)) : 0); };
 
-function strip(s0: number, s1: number, ds: number, cross: (s: number) => [number, number][], uv: (s: number, t: number) => [number, number]) {
+export function strip(s0: number, s1: number, ds: number, cross: (s: number) => [number, number][], uv: (s: number, t: number) => [number, number]) {
   const n = Math.max(1, Math.round((s1 - s0) / ds)), w = cross(s0).length - 1;
   return surface(w, n, (u, v, p) => { const s = s0 + (s1 - s0) * v, c = cross(s)[Math.round(u * w)]; K.place(s, c[0], c[1], p); return uv(s, c[0]); });
 }
@@ -115,37 +115,48 @@ export function buildRace(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, c
     const A = V(K.HEAD.x, 27, K.HEAD.z), B2 = V(820, 30, -640), L = A.distanceTo(B2), d = B2.clone().sub(A).divideScalar(L), sdv = V(-d.z, 0, d.x), far = new Batch(); truss(far, (s, x, h) => A.clone().addScaledVector(d, s).addScaledVector(sdv, x).add(V(0, h + 2.4 * Math.sin((Math.PI * s) / L), 0)), 0, L, 34, 7, 1.35, false); far.beam('concrete', A.clone().addScaledVector(d, -40), B2.clone().addScaledVector(d, 60), 13, 1.1); const g = new T.Group(); g.name = 'far-bridge'; far.meshes(mats, g, { cast: () => false }); scene.add(g); }
   const lake = landscape(scene, a, q, mats, r, look);
 
-  // --- obstacles are separate objects: they react when hit
-  const obstacles = new Map<Obstacle, { mesh: T.Object3D; hitAt: number }>(), proto = obstacleMeshes(mats), road = new T.Group(); road.name = 'obstacles'; scene.add(road);
-  const relay = (obs: Obstacle[]) => {
-    road.traverse((o) => { const m = o as T.Mesh; if (m.isMesh) m.geometry.dispose(); }); road.clear(); obstacles.clear();
-    for (const o of obs) { const f = proto[o.kind as keyof typeof proto]; if (!f) continue; const m = f(o); m.applyMatrix4(onTrack(o.s, o.x, 0.03)); m.traverse((x) => x.layers.enable(1)); road.add(m); obstacles.set(o, { mesh: m, hitAt: 0 }); }
-  };
-  relay(sim.obs);
+  const yard = obstacleYard(scene, mats, clock); yard.relay(sim.obs);
   finishGate(scene, mats);
 
-  const blob = new T.MeshBasicMaterial({ map: canvasTex(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 8, 64, 64, 62); g.addColorStop(0, 'rgba(0,0,0,.85)'); g.addColorStop(0.55, 'rgba(0,0,0,.6)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+  const blob = softBlob();
   const NOREF = new Set(['road', 'paintY', 'paintW', 'tar', 'patchM', 'walk', 'curb', 'soil', 'lake']); scene.traverse((o) => { const m = o as T.InstancedMesh; if (!m.isMesh || NOREF.has(m.name)) return; const n = m.geometry.attributes.position?.count ?? 0; if (m.isInstancedMesh && (m.geometry === TUFT || m.geometry === LITTER || m.material === kit.leaf && n > 200 || m.material === kit.bark)) return; m.layers.enable(1); });
-  for (const c of chunks) c.g.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); // nothing in here moves
+  for (const c of chunks) freeze(c.g); // nothing in here moves
   return {
-    obstacles, blob, leafT,
+    obstacles: yard.obstacles, blob, leafT,
     near(s, range) { const hid = chunks.filter((c) => c.g.visible && c.s > s + range); for (const c of hid) c.g.visible = false; return () => { for (const c of hid) c.g.visible = true; }; },
-    relay,
+    relay: yard.relay,
     update(dt, cam, s) {
       for (const c of chunks) c.g.visible = c.s + CH > s - 45 && c.s < s + q.view;
       U.lawn.value = q.lawn; for (const l of litter) l.m.visible = l.s + CH > s - 12 && l.s < s + 95; // further out a fallen leaf is smaller than a pixel
       for (const l of lawns) l.m.visible = l.s + CH > s - 12 && l.s < s + q.lawn;
       for (const gv of groves) gv.v.update(cam, q.lod, q.shadowDist, q.card);
       lake.offset.set(U.time.value * 0.006, U.time.value * 0.011);
-      for (const [o, v] of obstacles) { v.mesh.visible = o.s > s - 30 && o.s < s + 320; if (o.hit && !v.hitAt) v.hitAt = o.hit; if (v.hitAt) { const age = clock() - v.hitAt; if (o.kind === 'plank') v.mesh.children[0].rotation.x = Math.sin(Math.min(age, 0.5) * 18) * 0.07 * Math.max(0, 1 - age * 2); else if (o.kind === 'cone' || o.kind === 'barrier') { const k = Math.min(1, age / 0.5), c = v.mesh.children[0]; c.rotation.x = (k * Math.PI) / 2; c.position.set(0, 0.12 * k + Math.sin(k * Math.PI) * (o.kind === 'cone' ? 0.6 : 0.15), k * (o.kind === 'cone' ? 2.4 : 0.9)); } } }
+      yard.update(s);
     },
   };
 }
+/** Scenery that never moves: work out its matrices once and keep it out of the per-frame walk. */
+export function freeze(g: T.Object3D) { g.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); g.updateMatrixWorld(true); g.updateMatrixWorld = () => {}; }
+/** Obstacles are separate objects: they react when hit, and a new race can lay out new ones on the same road. */
+export function obstacleYard(scene: T.Scene, mats: Record<string, T.Material>, clock: () => number) {
+  const obstacles: RaceScene['obstacles'] = new Map(), proto = obstacleMeshes(mats), road = new T.Group(); road.name = 'obstacles'; scene.add(road);
+  return {
+    obstacles,
+    relay(obs: Obstacle[]) {
+      road.traverse((o) => { const m = o as T.Mesh; if (m.isMesh) m.geometry.dispose(); }); road.clear(); obstacles.clear();
+      for (const o of obs) { const f = proto[o.kind as keyof typeof proto]; if (!f) continue; const m = f(o); m.applyMatrix4(onTrack(o.s, o.x, 0.03)); m.traverse((x) => x.layers.enable(1)); road.add(m); obstacles.set(o, { mesh: m, hitAt: 0 }); }
+    },
+    update(s: number) {
+      for (const [o, v] of obstacles) { v.mesh.visible = o.s > s - 20 && o.s < s + 260; if (o.hit && !v.hitAt) v.hitAt = o.hit; if (v.hitAt) { const age = clock() - v.hitAt; if (o.kind === 'plank') v.mesh.children[0].rotation.x = Math.sin(Math.min(age, 0.5) * 18) * 0.07 * Math.max(0, 1 - age * 2); else if (o.kind === 'cone' || o.kind === 'barrier') { const k = Math.min(1, age / 0.5), c = v.mesh.children[0]; c.rotation.x = (k * Math.PI) / 2; c.position.set(0, 0.12 * k + Math.sin(k * Math.PI) * (o.kind === 'cone' ? 0.6 : 0.15), k * (o.kind === 'cone' ? 2.4 : 0.9)); } } }
+    },
+  };
+}
+export const softBlob = () => new T.MeshBasicMaterial({ map: canvasTex(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 8, 64, 64, 62); g.addColorStop(0, 'rgba(0,0,0,.85)'); g.addColorStop(0.55, 'rgba(0,0,0,.6)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
 const ROCK = [rockGeo(4), rockGeo(13)];
 const LITTER = (() => { const g = new T.PlaneGeometry(0.19, 0.19, 2, 1).rotateX(-Math.PI / 2), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, Math.abs(p.getX(i)) * 0.28); g.computeVertexNormals(); return g; })();
 let lm: T.MeshStandardMaterial | undefined; const litterMat = (t: T.Texture, smoothEdge: boolean) => { lm ??= new T.MeshStandardMaterial({ alphaTest: 0.5, side: T.DoubleSide, roughness: 0.85 }); if (lm.alphaToCoverage !== smoothEdge) { lm.alphaToCoverage = smoothEdge; lm.needsUpdate = true; } lm.map = t; return lm; };
 function shade(g: T.BufferGeometry, k: number) { const n = g.attributes.position.count, a = new Float32Array(n * 3).fill(k); g.setAttribute('color', new T.BufferAttribute(a, 3)); }
-function stripeMat() { const t = canvasTex(256, 32, (c) => { c.fillStyle = '#efe6d2'; c.fillRect(0, 0, 256, 32); c.fillStyle = '#d2452a'; for (let i = -1; i < 9; i++) { c.beginPath(); c.moveTo(i * 32, 32); c.lineTo(i * 32 + 16, 32); c.lineTo(i * 32 + 32, 0); c.lineTo(i * 32 + 16, 0); c.fill(); } }); t.wrapS = T.RepeatWrapping; return new T.MeshStandardMaterial({ map: t, roughness: 0.6 }); }
+export function stripeMat() { const t = canvasTex(256, 32, (c) => { c.fillStyle = '#efe6d2'; c.fillRect(0, 0, 256, 32); c.fillStyle = '#d2452a'; for (let i = -1; i < 9; i++) { c.beginPath(); c.moveTo(i * 32, 32); c.lineTo(i * 32 + 16, 32); c.lineTo(i * 32 + 32, 0); c.lineTo(i * 32 + 16, 0); c.fill(); } }); t.wrapS = T.RepeatWrapping; return new T.MeshStandardMaterial({ map: t, roughness: 0.6 }); }
 
 function guard(b: Batch, s0: number, s1: number, t: number) {
   const P: [number, number][] = [[0, 0.42], [-0.05, 0.47], [-0.05, 0.53], [0, 0.57], [0, 0.61], [-0.05, 0.65], [-0.05, 0.71], [0, 0.76]];

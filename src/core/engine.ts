@@ -27,7 +27,7 @@ export class Engine {
   /** Fresh quality settings for the next level. In Auto this also picks up what the last level learned about the device. */
   private pick(): Quality { Object.assign(this.dials, { scale: 1, ao: true, shafts: true }); if (this.gfx === 'auto') { const gl = this.r.getContext(), t = autoTier(gl), base = preset(t, gl); this.gov = new Governor(t, base, integrated(gl), false, isTouch() ? 'high' : 'ultra'); const q = { ...base }; this.gov.apply(q, this.dials); return q; } const base = preset(this.gfx, this.r.getContext()); this.gov = new Governor(this.gfx, base, false, true); return { ...base }; }
   setGfx(g: Gfx) { localStorage.setItem('ember.gfx', g); this.gfx = g; }
-  clear() { this.post?.dispose(); this.post = undefined; this.mode?.dispose(); this.mode = undefined; this.q = this.pick(); this.assets = new Assets(this.q, this.manager); }
+  clear() { this.post?.dispose(); this.post = undefined; this.mode?.dispose(); this.mode = undefined; this.q = this.pick(); this.assets.dispose(); this.assets = new Assets(this.q, this.manager); }
   async use(m: Mode, progress?: (k: number) => void) {
     await this.assets.settle(this.r, (k) => progress?.(k * 0.6)); this.mode = m; m.scene.matrixWorldAutoUpdate = false; m.scene.updateMatrixWorld(); this.post = new Post(this.r, m.scene, m.camera, this.q, m.grade, m.sun, m.light, m.shafts, m.glow); this.post.dials(this.dials.ao, this.dials.shafts); this.resize();
     // compile shaders and upload textures behind the loading screen, not on the first seconds of play
@@ -44,12 +44,13 @@ export class Engine {
   }
   start() { this.last = performance.now(); const f = (t: number) => { this.raf = requestAnimationFrame(f); const raw = (t - this.last) / 1000; this.last = t; this.frame(Math.min(raw, 0.05), raw); }; this.raf = requestAnimationFrame(f); }
   frame(dt: number, raw = dt) {
+    const from = performance.now();
     if (raw > 0 && raw < 0.5) this.fps += (1 / raw - this.fps) * 0.05; this.onFrame?.(this.paused ? 0 : dt);
     if (!this.mode || !this.post) return; if (!this.paused) U.time.value += dt;
     this.post.set(this.mode.blur, this.mode.hurt); this.post.blurDepth(this.mode.focus ?? null); this.r.info.reset();
     const every = this.q.shadowEvery; this.r.shadowMap.autoUpdate = every < 2; if (every > 1) this.r.shadowMap.needsUpdate = this.tick++ % every === 0;
     this.mode.scene.updateMatrixWorld(); // once per frame, shared by the mirror, shadow and main passes
     this.mode.pre?.(this.r, this.paused ? 0 : dt); this.post.render(dt);
-    if (this.gov && !this.paused && this.gov.tick(raw)) { this.gov.apply(this.q, this.dials); this.post.dials(this.dials.ao, this.dials.shafts); this.resize(); }
+    if (this.gov && !this.paused && this.gov.tick(raw, (performance.now() - from) / 1000)) { this.gov.apply(this.q, this.dials); this.post.dials(this.dials.ao, this.dials.shafts); this.resize(); }
   }
 }

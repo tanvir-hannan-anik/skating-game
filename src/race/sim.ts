@@ -1,5 +1,5 @@
 import { clamp, damp, rng, smooth } from '../core/noise';
-import { BRIDGE0, BRIDGE1, CURB, FINISH, LANES, ROAD_HALF, START, WALK, curvature, hasWalk, LENGTH, slope, zoneAt } from './track';
+import { BRIDGE0, BRIDGE1, CURB, FINISH, LANES, ROAD_HALF, START, curvature, hasWalk, LENGTH, reach, road, slope, zoneAt } from './track';
 
 export interface SkInput { steer: number; push: boolean; brake: boolean; jump: boolean; slide: boolean; trick: boolean }
 export type SkState = 'ride' | 'air' | 'bail';
@@ -49,7 +49,7 @@ export class RaceSim {
     let s = 105 + r() * 45, last = '';
     const cones = (q: number, x: number) => { O('cone', q - 9, x - 1.2, 0.17, 0.17, 0.6); O('cone', q - 9, x + 1.2, 0.17, 0.17, 0.6); };
     while (s < FINISH - 60) {
-      const br = s > BRIDGE0 - 50 && s < BRIDGE1, k = r(), lane = LANES[Math.floor(r() * 4)];
+      const br = road === 'hill' && s > BRIDGE0 - 50 && s < BRIDGE1, k = r(), lane = LANES[Math.floor(r() * 4)];
       if (k < 0.2 || (br && k < 0.5)) { O('plank', s, lane, 0.17, 1.7, 0.09); O('plank', s + 5 + r() * 3, lane + (r() - 0.5), 0.17, 1.7, 0.09); last = 'plank'; }
       else if (k < 0.28) { const d = lane > 0 ? -1 : 1; for (let i = 0; i < 3; i++) O('plank', s + i * 9, lane + d * i * 3.6, 0.17, 1.7, 0.09); s += 18; last = 'plank'; }
       else if (k < 0.52) { O('barrier', s, lane, 0.12, 1.55, 0.5); cones(s, lane); last = 'barrier'; }
@@ -179,7 +179,7 @@ export class RaceSim {
     k.v = v; k.vx = damp(k.vx, clamp(dx * 1.6, -5, 5) * Math.min(1, v / 3), 8, dt); k.s += v * dt; k.x += k.vx * dt; k.h = damp(k.h, this.base(k.s, k.x), 22, dt);
     k.pushT = k.load = -1; k.slide = sliding ? k.slide + dt : 0; k.steer = damp(k.steer, sliding ? Math.sign(dx || 1) : clamp(dx * 0.4, -0.5, 0.5) * Math.min(1, v / 3), 7, dt); k.crouch = damp(k.crouch, sliding ? 0.9 : 0.15, 7, dt);
   }
-  edge(s: number, side: number) { return zoneAt(s) === 'bridge' ? 7.1 : hasWalk(s) ? WALK - 0.25 : side > 0 ? 8.15 : 11; }
+  edge(s: number, side: number) { return reach(s, side); }
   base(s: number, x: number) { return hasWalk(s) && Math.abs(x) > ROAD_HALF ? CURB : 0; }
 
   bail(k: Skater, by: string) {

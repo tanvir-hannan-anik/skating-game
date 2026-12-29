@@ -65,6 +65,7 @@ export class Assets {
     }
     return t;
   }
+  /** Frees textures no material holds, such as the sky panorama. */ dispose() { for (const t of this.cache.values()) t.dispose(); this.cache.clear(); }
   private waits = new Map<T.Texture, Promise<void>>();
   ready(t: T.Texture) { return this.waits.get(t); }
   /** Resolves when every texture asked for so far is in memory, uploading each to the graphics chip as it arrives so none of it happens during play. */

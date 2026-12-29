@@ -20,7 +20,7 @@ const clusterTex = () => { const t = canvasTex(512, 512, (c) => {
 
 /** Fine needle/leaflet sprays for evergreens and summer foliage */
 const sprayTex = () => canvasTex(512, 512, (c) => { const r = rng(23); c.lineCap = 'round'; for (let i = 0; i < 60; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 175, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d, l = 40 + r() * 40, n = 15; for (let k = 0; k < n; k++) { const b = (k / n) * 6.283 + r() * 0.3, R = 34 + r() * 32; c.strokeStyle = `hsl(${74 + r() * 22},${28 + r() * 26}%,${l + r() * 14}%)`; c.lineWidth = 6 + r() * 6; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + Math.cos(b) * R * 0.6, y + Math.sin(b) * R * 0.6 - 5, x + Math.cos(b) * R, y + Math.sin(b) * R); c.stroke(); } } });
-export interface TreeKit { bark: T.Material; leaf: T.Material; variants: { wood: T.BufferGeometry; woodFar: T.BufferGeometry; near: T.BufferGeometry; far: T.BufferGeometry; h: number }[]; bush: T.BufferGeometry; card: { geo: T.BufferGeometry; mat: T.Material } }
+export interface TreeKit { bark: T.Material; leaf: T.Material; variants: { /** omitted when the trunk is part of the crown geometry */ wood?: T.BufferGeometry; woodFar?: T.BufferGeometry; near: T.BufferGeometry; far: T.BufferGeometry; h: number }[]; bush: T.BufferGeometry; card: { geo: T.BufferGeometry; mat: T.Material } }
 
 function grow(seed: number, pine = false) {
   const r = rng(seed), wood = new Batch(), lite = new Batch(), tips: { p: T.Vector3; w: number }[] = [], up = new T.Vector3(0, 1, 0);
@@ -82,13 +82,13 @@ export class Grove {
     kit.variants.forEach((v, i) => {
       const l = spots.filter((s) => s.v === i); if (!l.length) return;
       const inst = (geo: T.BufferGeometry, mat: T.Material, tint: boolean) => { const m = new T.InstancedMesh(geo, mat, l.length); l.forEach((s, k) => { m.setMatrixAt(k, s.m); if (tint) m.setColorAt(k, s.c); }); m.castShadow = true; m.receiveShadow = !tint; m.computeBoundingSphere(); this.g.add(m); return m; };
-      this.far.push(inst(v.woodFar, kit.bark, false)); if (lod) this.near.push(inst(v.wood, kit.bark, false), inst(v.near, kit.leaf, true)); this.far.push(inst(v.far, kit.leaf, true));
+      if (v.woodFar) this.far.push(inst(v.woodFar, kit.bark, false)); if (lod) { if (v.wood) this.near.push(inst(v.wood, kit.bark, false)); this.near.push(inst(v.near, kit.leaf, true)); } this.far.push(inst(v.far, kit.leaf, true));
     });
     if (cards) { const m = (this.card = new T.InstancedMesh(kit.card.geo, kit.card.mat, spots.length)), M = new T.Matrix4(), c = new T.Color(); spots.forEach((s, i) => { const h = kit.variants[s.v].h + 0.9; m.setMatrixAt(i, M.copy(s.m).scale(p.set(h * 1.05, h, h * 1.05))); m.setColorAt(i, c.copy(s.c).multiplyScalar(0.72)); }); m.layers.set(1); m.computeBoundingSphere(); this.g.add(m); }
   }
-  update(cam: T.Vector3, dist: number, shadow: number, cardAt = 1e9) {
+  update(cam: T.Vector3, dist: number, shadow: number, cardAt = 1e9, mirrorAt = 120) {
     const d = cam.distanceTo(this.centre) - this.radius, n = this.near.length > 0 && d < dist;
-    const k = !!this.card && d > cardAt; const close = !this.card || d < Math.min(cardAt, 120); // what the water reflects should match what stands beside it
+    const k = !!this.card && d > cardAt; const close = !this.card || d < Math.min(cardAt, mirrorAt); // what the water reflects should match what stands beside it
     const set = (o: T.Object3D, main: boolean, mirror: boolean) => { o.layers.mask = (main ? 1 : 0) | (mirror ? 2 : 0); }; if (this.card) set(this.card, k, !close); for (const o of this.near) set(o, n && !k, false); for (const o of this.far) set(o, !n && !k, close);
     const cast = d < shadow; for (const o of this.g.children) o.castShadow = cast && o !== this.card;
   }

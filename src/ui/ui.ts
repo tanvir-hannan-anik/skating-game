@@ -6,7 +6,11 @@ import type { Outfit } from '../skater/wardrobe';
 import { CHARS } from '../skater/wardrobe';
 import { DEFAULTS, type Settings as Site } from '../../shared/settings';
 import * as K from '../race/track';
-import { SEASONS, type Season } from '../core/weather';
+import { SEASONS, type Season } from '../core/weather-names';
+import type { RoadId } from '../../shared/settings';
+import { saleOn } from '../../shared/prices';
+import { ROADS } from '../race/roads';
+import { pack } from '../core/pack';
 import { SITES, siteOf, type SiteId } from '../park/sites';
 import { greet, met, profile } from '../profile';
 import { purse } from './closet';
@@ -25,8 +29,8 @@ export const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1)
 const nf = (n: number) => Math.round(n).toLocaleString('en-US');
 const ord = (n: number) => ['', 'st', 'nd', 'rd', 'th'][n] ?? 'th';
 
-export interface Hooks { play(m: GameMode, timed: boolean): void; friends(): void; dress(): void; season(s: Season): void; quality(t: Gfx): void; mute(): boolean; resume(): void; restart(): void; menu(): void; pause(): void; click(): void }
-export interface Settings { fit: Outfit; gfx: Gfx; muted: boolean; difficulty: number; season: Season }
+export interface Hooks { play(m: GameMode, timed: boolean): void; road(r: RoadId): void; friends(): void; dress(): void; season(s: Season): void; quality(t: Gfx): void; mute(): boolean; resume(): void; restart(): void; menu(): void; pause(): void; click(): void }
+export interface Settings { fit: Outfit; gfx: Gfx; muted: boolean; difficulty: number; season: Season; road: RoadId }
 
 export function seg<V extends string | number>(label: string, opts: [V, string][], val: V, on: (v: V) => void) { const g = el('div', { class: 'seg', role: 'group', 'aria-label': label }, ...opts.map(([v, t]) => el('button', { 'aria-pressed': v === val, onclick: (e: Event) => { g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); on(v); } }, t))); return g; }
 export class UI {
@@ -51,9 +55,9 @@ export class UI {
     const season = seg<Season>('Weather', open.map((x) => [x.id, x.name] as [Season, string]), this.set.season, (v) => { if (v === this.set.season) return; this.hooks.click(); this.set.season = v; this.hooks.season(v); });
     this.show(el('div', { class: 'screen menu' },
       el('header', {}, el('button', { class: 'me', 'aria-label': 'Your profile', onclick: () => { this.hooks.click(); this.over(hello(false, () => { this.over(); this.menu(); })); } }, face(me.face, me.name || 'You', 36), el('span', {}, me.name || 'Add your name')), S.announcement && el('p', { class: 'news' }, S.announcement), el('button', { class: 'txt', onclick: () => this.how() }, 'Controls'), S.leaderboard && el('button', { class: 'txt', onclick: () => this.board('race') }, 'Leaderboard'), el('button', { class: 'txt', onclick: () => this.settings() }, 'Settings')),
-      el('div', { class: 'main' }, el('h1', {}, 'Ember', el('span', {}, 'line')), el('p', { class: 'lede' }, 'Bomb the hill to the bridge, or work the stadium for a high score.'),
-        el('div', { class: `modes n${S.multiplayer ? 3 : 2}` }, card('race', 'Street race', 'Traffic, coins and three rivals', () => this.hooks.play('race', true)), S.multiplayer && card('friends', 'Race friends', 'Two to four players, one link', () => this.hooks.friends()), card('park', 'Skate stadium', 'Ramps, rails and a bowl', () => this.parkPick())),
-        el('button', { class: 'closetcard', onclick: () => { this.hooks.click(); this.hooks.dress(); } }, el('img', { src: `/assets/ui/face-${who.id}.webp`, alt: '', width: 58, height: 58 }), el('span', { class: 'grow' }, el('b', {}, 'Riders and wardrobe'), el('small', {}, `${who.name}, ${f.name}`)), purse(), el('span', { class: 'go', svg: ARROW })), open.length > 1 && el('div', { class: 'riders' }, el('span', {}, 'Weather'), season)),
+      el('div', { class: 'main' }, el('h1', {}, 'Ember', el('span', {}, 'line')), el('p', { class: 'lede' }, 'Race the coast or the hill, or work the stadium for a high score.'),
+        el('div', { class: `modes n${S.multiplayer ? 3 : 2}` }, card('race', 'Street race', 'Two roads, traffic, coins and three rivals', () => this.roadPick()), S.multiplayer && card('friends', 'Race friends', 'Two to four players, one link', () => this.hooks.friends()), card('park', 'Skate stadium', 'Ramps, rails and a bowl', () => this.parkPick())),
+        el('button', { class: 'closetcard', onclick: () => { this.hooks.click(); this.hooks.dress(); } }, el('img', { src: `/assets/ui/face-${who.id}.webp`, alt: '', width: 58, height: 58 }), el('span', { class: 'grow' }, el('b', {}, 'Riders and wardrobe'), el('small', {}, `${who.name}, ${f.name}`), saleOn(S.sale) && el('span', { class: 'sale' }, S.sale.name || 'Sale', el('b', {}, `-${S.sale.off}%`))), purse(), el('span', { class: 'go', svg: ARROW })), open.length > 1 && el('div', { class: 'riders' }, el('span', {}, 'Weather'), season)),
       el('footer', {}, 'Textures: Poly Haven (CC0). Riders built from VRoid sample models (CC0).')));
     if (!met()) this.over(hello(true, () => { greet(); this.over(); this.menu(); }));
   }
@@ -61,6 +65,11 @@ export class UI {
   /** Online races cannot pause, so this menu floats over live play. */
   netMenu(leave: () => void) { this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Still racing'), el('p', { class: 'dim', style: 'margin-bottom:16px' }, "Online races don't pause."), el('div', { class: 'stack' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => this.over() }, 'Keep skating'), el('button', { class: 'btn', onclick: leave }, 'Leave the race'))))); }
   ask(title: string, text: string, label: string, go: () => void) { this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, title), el('p', { style: 'margin-bottom:18px' }, text), el('button', { class: 'btn hot', 'data-first': true, onclick: () => { this.over(); go(); } }, label)))); }
+  private roadPick() {
+    let id = this.set.road; const list = el('div', { class: 'sites two2', role: 'group', 'aria-label': 'Road' }), go = () => { this.over(); this.hooks.road(id); };
+    const draw = () => list.replaceChildren(...ROADS.map((s) => el('button', { class: 'sitecard', 'aria-pressed': s.id === id, style: `background-image:url(/assets/ui/road-${s.id}.webp)`, onclick: () => { this.hooks.click(); id = s.id; draw(); } }, el('span', {}, el('b', {}, s.name), el('small', {}, s.line))))); draw();
+    this.over(el('div', { class: 'screen over', onclick: (e: Event) => e.target === e.currentTarget && this.over() }, el('div', { class: 'panel wide' }, el('h2', {}, 'Pick a road'), list, el('div', { class: 'row', style: 'margin-top:18px' }, el('button', { class: 'btn hot', 'data-first': true, onclick: go }, 'Race'), el('button', { class: 'btn', onclick: () => this.over() }, 'Back')))));
+  }
   private parkPick() {
     let id: SiteId = siteOf(localStorage.getItem('ember.site')).id; const list = el('div', { class: 'sites', role: 'group', 'aria-label': 'Stadium' }), go = (timed: boolean) => { localStorage.setItem('ember.site', id); this.over(); this.hooks.play('park', timed); };
     const draw = () => list.replaceChildren(...SITES.map((s) => el('button', { class: 'sitecard', 'aria-pressed': s.id === id, style: `background-image:url(/assets/ui/site-${s.id}.webp)`, onclick: () => { this.hooks.click(); id = s.id; draw(); } }, el('span', {}, el('b', {}, s.name), el('small', {}, s.line))))); draw();
@@ -77,7 +86,8 @@ export class UI {
     this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Settings'), el('div', { class: 'set' },
       el('span', {}, 'Graphics'), el('div', { class: 'stack' }, seg<Gfx>('Graphics', GFX.map(([g, n]) => [g, n] as [Gfx, string]), tier, (v) => { tier = v; about.textContent = GFX.find(([g]) => g === v)![2]; }), about),
       el('span', {}, 'Rivals'), seg('Rivals', [[0, 'Relaxed'], [1, 'Quick'], [2, 'Fierce']], this.set.difficulty, (v) => { this.set.difficulty = v; localStorage.setItem('ember.diff', String(v)); }),
-      el('span', {}, 'Sound'), seg('Sound', [[0, 'On'], [1, 'Off']], this.set.muted ? 1 : 0, (v) => { if (!!v !== this.set.muted) this.set.muted = this.hooks.mute(); })), el('p', { style: 'color:var(--dim);margin-bottom:18px' }, back ? 'Changing graphics restarts the level.' : 'Changing graphics reloads the scene.'), el('button', { class: 'btn hot', 'data-first': true, onclick: done }, 'Done'))));
+      el('span', {}, 'Sound'), seg('Sound', [[0, 'On'], [1, 'Off']], this.set.muted ? 1 : 0, (v) => { if (!!v !== this.set.muted) this.set.muted = this.hooks.mute(); }),
+      ...(pack.able ? [el('span', {}, 'Downloads'), el('div', { class: 'stack' }, seg('Background downloads', [[1, 'In the background'], [0, 'Only when needed']], pack.on ? 1 : 0, (v) => { pack.on = !!v; }), pack.label())] : [])), el('p', { style: 'color:var(--dim);margin-bottom:18px' }, back ? 'Changing graphics restarts the level.' : 'Changing graphics reloads the scene.'), el('button', { class: 'btn hot', 'data-first': true, onclick: done }, 'Done'))));
   }
   pause() { this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Paused'), el('div', { class: 'stack' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => this.hooks.resume() }, 'Keep skating'), el('button', { class: 'btn', onclick: () => this.hooks.restart() }, 'Restart'), el('button', { class: 'btn', onclick: () => this.settings(() => this.pause()) }, 'Settings'), el('button', { class: 'btn', onclick: () => this.hooks.menu() }, 'Quit to menu'))))); }
   private list(mode: GameMode, me?: { name: string; score: number }) {
@@ -101,7 +111,7 @@ export class UI {
   }
   private map() {
     const N = 120, p = Array.from({ length: N + 1 }, (_, i) => K.centre((i / N) * K.FINISH)), xs = p.map((q) => q.x), zs = p.map((q) => q.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), k = Math.min(58 / (x1 - x0), 180 / (z1 - z0)), at = (s: number): [number, number] => { const q = K.centre(Math.min(s, K.FINISH)); return [37 + (q.x - (x0 + x1) / 2) * k, 5 + (q.z - z0) * k]; }; this.mapAt = at;
-    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 74 190'); svg.setAttribute('class', 'map'); svg.setAttribute('aria-hidden', 'true'); const path = (a: number, b: number, c = '') => { const e = document.createElementNS(NS, 'path'); let d = ''; for (let s = a; s <= b; s += 15) { const [x, y] = at(s); d += `${d ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; } e.setAttribute('d', d); if (c) e.setAttribute('class', c); svg.append(e); }; path(30, K.BRIDGE0); path(K.BRIDGE0, K.FINISH, 'br2');
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 74 190'); svg.setAttribute('class', 'map'); svg.setAttribute('aria-hidden', 'true'); const path = (a: number, b: number, c = '') => { const e = document.createElementNS(NS, 'path'); let d = ''; for (let s = a; s <= b; s += 15) { const [x, y] = at(s); d += `${d ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; } e.setAttribute('d', d); if (c) e.setAttribute('class', c); svg.append(e); }; if (K.road === 'coast') path(30, K.FINISH); else { path(30, K.BRIDGE0); path(K.BRIDGE0, K.FINISH, 'br2'); }
     this.mapDots = [3, 2, 1, 0].map((i) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', i ? '4' : '6.5'); c.setAttribute('fill', i ? '#1a1410' : '#ef4f26'); c.setAttribute('stroke', '#f8ecd8'); c.setAttribute('stroke-width', '2'); svg.append(c); return c; }).reverse(); return svg;
   }
   private tx(k: string, v: string) { const e = this.h[k]; if (e && e.textContent !== v) e.textContent = v; }

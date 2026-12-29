@@ -1,5 +1,6 @@
+import './core/compat';
 import type { RoomView } from '../shared/protocol';
-import { DEFAULTS, cleanSettings, type Settings } from '../shared/settings';
+import { DEFAULTS, cleanRoad, cleanSettings, type RoadId, type Settings } from '../shared/settings';
 import type { GameMode } from './api';
 import { Sound } from './core/audio';
 import { Engine } from './core/engine';
@@ -12,7 +13,9 @@ import { RoomClient, type RoomEvent } from './race/net';
 import { curvature } from './race/track';
 import { CHARS, isRider, mergeOutfits, wear, type Outfit } from './skater/wardrobe';
 import { siteOf } from './park/sites';
-import { PLACE_COINS, coins, earn, parkCoins } from './shop';
+import { isRoad } from './race/roads';
+import { pack } from './core/pack';
+import { PLACE_COINS, coins, earn, keepWorn, parkCoins, setPrices } from './shop';
 import { closet } from './ui/closet';
 import { Lobby, finish, joinPanel, quickFit } from './ui/screens';
 import { UI, clock } from './ui/ui';
@@ -23,40 +26,42 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const myFit = (): Outfit => { const r = store.getItem('ember.rider'), who = isRider(r) ? r : 'kai'; return wear(who, store.getItem(`ember.fit.${who}`)); };
 const keepFit = (o: Outfit) => { store.setItem('ember.rider', o.rider); store.setItem(`ember.fit.${o.rider}`, o.id); ui.set.fit = o; };
 const ui = new UI({
-  play: (m, t) => void play(m, t), friends: () => friends(), dress: () => void dress(), season: (x) => void season(x), quality: (t) => void quality(t), mute: () => snd.toggle(), click: () => { snd.start(); snd.knock(); },
+  play: (m, t) => void play(m, t), road: (r) => { store.setItem('ember.road', r); ui.set.road = r; void play('race', true); }, friends: () => friends(), dress: () => void dress(), season: (x) => void season(x), quality: (t) => void quality(t), mute: () => snd.toggle(), click: () => { snd.start(); snd.knock(); },
   resume: () => pause(false), restart: () => restart(), menu: () => void toMenu(), pause: () => pause(true),
-}, { fit: myFit(), gfx: 'auto', muted: snd.muted, season: 'clear', difficulty: Number(store.getItem('ember.diff') ?? 1) }, input);
+}, { fit: myFit(), gfx: 'auto', muted: snd.muted, season: 'clear', road: isRoad(store.getItem('ember.road')) ? (store.getItem('ember.road') as RoadId) : 'coast', difficulty: Number(store.getItem('ember.diff') ?? 1) }, input);
 
 // ---- loading
 const steps = 6; let at = 0; const tick = async (t: string) => { ui.loading(true, ++at / steps, t); await new Promise((r) => setTimeout(r, 30)); }, warm = (k: number) => ui.loading(true, (5 + k) / steps, 'Warming the bearings');
 const solo = () => [ui.set.fit, ...CHARS.filter((c) => c.id !== ui.set.fit.rider).slice(0, 3).map((c) => wear(c.id, store.getItem(`ember.fit.${c.id}`)))], nameOf = (o: Outfit) => CHARS.find((c) => c.id === o.rider)!.name;
-interface Grid { crew: Outfit[]; names: string[]; slots: number[]; season: Season; tune: Settings['race'] }
+interface Grid { crew: Outfit[]; names: string[]; slots: number[]; season: Season; road: RoadId; tune: Settings['race'] }
 async function load(kind: GameMode, net?: Grid) {
   busy = true; at = 0; ui.loading(true, 0, 'Waxing up'); engine.paused = false; engine.clear(); race = park = undefined;
   try {
-    if (kind === 'race') { const crew = net?.crew ?? solo(); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? crew.map(nameOf), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
+    if (kind === 'race') { const crew = net?.crew ?? solo(); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? crew.map(nameOf), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, net?.road ?? ui.set.road, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
     else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, siteOf(store.getItem('ember.site')).id, tick); parkFit = ui.set.fit.id; park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
     ui.loading(false);
   } finally { busy = false; }
 }
 const guard = async (f: () => Promise<void>) => { try { await f(); } catch (e) { console.error(e); ui.fail('The level failed to load. Check your connection and reload the page.'); } };
 /** The race world doubles as the menu backdrop. Rebuild it only if something visible changed. */
-const backdrop = async () => { if (!race || race.online || race.season !== ui.set.season || race.crew[0].id !== ui.set.fit.id) await load('race'); else race.restart(ui.set.difficulty); race!.phase = 'attract'; };
+const backdrop = async () => { if (!race || race.online || race.season !== ui.set.season || race.road !== ui.set.road || race.crew[0].id !== ui.set.fit.id) await load('race'); else race.restart(ui.set.difficulty); race!.phase = 'attract'; };
 
+/** The race can start once the rivals have arrived; one failed download gets a second full try. */
+async function crewIn() { const r = race!; if (r.whole) return; busy = true; ui.loading(true, 0.8, 'Calling the crew'); try { await r.crewIn.catch(() => {}); } finally { busy = false; } if (!r.whole) await load('race'); if (!race!.whole) await race!.crewIn; ui.loading(false); }
 // ---- solo play
 const play = (m: GameMode, t: boolean) => guard(async () => {
   if (busy) return; snd.start(); timed = t;
-  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season) await load('race'); else race.restart(ui.set.difficulty); } else if (!park || park.timed !== t || park.season !== ui.set.season || park.site.id !== siteOf(store.getItem('ember.site')).id || parkFit !== ui.set.fit.id) await load('park');
+  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season || race.road !== ui.set.road) await load('race'); else race.restart(ui.set.difficulty); await crewIn(); } else if (!park || park.timed !== t || park.season !== ui.set.season || park.site.id !== siteOf(store.getItem('ember.site')).id || parkFit !== ui.set.fit.id) await load('park');
   const seen = store.getItem('ember.seen'); begin(m); if (!seen) { store.setItem('ember.seen', '1'); engine.paused = true; ui.how(() => { engine.paused = false; }); }
 });
-function begin(m: GameMode) { playing = m; engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); if (m === 'race') race!.start(); else park!.start(); canvas.focus(); void wake(); }
+function begin(m: GameMode) { playing = m; pack.busy(true, m === 'race' && !!race?.online); engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); if (m === 'race') race!.start(); else park!.start(); canvas.focus(); void wake(); }
 let lock: any; async function wake() { try { lock = await (navigator as any).wakeLock?.request('screen'); } catch { /* optional */ } }
 function restart() { if (busy || !playing || race?.online) return; if (playing === 'race') race!.restart(ui.set.difficulty); begin(playing); }
 function pause(on: boolean) {
   if (!playing || busy) return; if (race?.online) { if (on) ui.netMenu(() => void leave()); else ui.closeOver(); return; } if (on && (engine.paused || race?.phase === 'done' || park?.phase === 'done')) return;
   engine.paused = on; if (on) { snd.quiet(); snd.suspend(); ui.pause(); } else { input.clear(); snd.resume(); ui.closeOver(); }
 }
-const stop = () => { playing = null; snd.resume(); snd.quiet(); lock?.release?.(); engine.paused = false; ui.closeOver(); ui.hud(null); };
+const stop = () => { playing = null; pack.busy(false); snd.resume(); snd.quiet(); lock?.release?.(); engine.paused = false; ui.closeOver(); ui.hud(null); };
 const toMenu = () => guard(async () => { if (busy) return; stop(); if (park) park.phase = 'attract'; else await backdrop(); ui.menu(); });
 const season = (x: Season) => guard(async () => { if (busy) return; store.setItem('ember.season', x); await load('race'); ui.menu(); });
 const quality = (t: Gfx) => guard(async () => { const was = playing; engine.setGfx(t); ui.set.gfx = t; if (room) return; await load(was ?? (park ? 'park' : 'race')); if (was) begin(was); else ui.menu(); });
@@ -69,12 +74,12 @@ const dress = () => guard(async () => {
 // ---- online rooms
 let room: RoomClient | undefined, lobby: Lobby | undefined, round = 0, shown = false;
 const link = (code: string) => `${location.origin}/?room=${code}`, urlFor = (code?: string) => history.replaceState(null, '', code ? `/?room=${code}` : '/');
-function friends() { const p = joinPanel(async () => { p.say('Making a room'); try { enter(await RoomClient.create(ui.set.season)); } catch (e) { p.say((e as Error).message); } }, async (code) => { p.say('Looking for the room'); try { const r = await fetch(`/api/rooms/${code}`, { signal: AbortSignal.timeout(9000) }); if (!r.ok) { p.say((await r.json()).error); return; } enter(code); } catch { p.say("Can't reach the server. Check your connection."); } }, () => ui.closeOver()); ui.over(p.e); }
+function friends() { const p = joinPanel(async () => { p.say('Making a room'); try { enter(await RoomClient.create(ui.set.season, ui.set.road)); } catch (e) { p.say((e as Error).message); } }, async (code) => { p.say('Looking for the room'); try { const r = await fetch(`/api/rooms/${code}`, { signal: AbortSignal.timeout(9000) }); if (!r.ok) { p.say((await r.json()).error); return; } enter(code); } catch { p.say("Can't reach the server. Check your connection."); } }, () => ui.closeOver()); ui.over(p.e); }
 function connect(code: string) { room?.close(); round = 0; const f = ui.set.fit; room = new RoomClient(code, { name: store.getItem('ember.name') ?? '', rider: f.rider, outfit: f.id }); room.listen = onRoom; urlFor(code); }
 function enter(code: string) { snd.start(); ui.closeOver(); connect(code); openLobby(); }
 function openLobby() {
   if (!room) return; const c = room; lobby = new Lobby(c.code, link(c.code), SEASONS.map((s) => s.id).filter((s) => site.seasons[s]), {
-    name: (n) => { const k = n.trim().slice(0, 16); if (!k) return; store.setItem('ember.name', k); c.update({ name: k }); }, ready: (v) => c.send({ t: 'me', ready: v }), season: (v) => c.send({ t: 'season', v }), start: () => c.send({ t: 'start' }), kick: (slot) => c.send({ t: 'kick', slot }), leave: () => void leave(), copied: () => { snd.start(); snd.coin(); },
+    name: (n) => { const k = n.trim().slice(0, 16); if (!k) return; store.setItem('ember.name', k); c.update({ name: k }); }, ready: (v) => c.send({ t: 'me', ready: v }), season: (v) => c.send({ t: 'season', v }), road: (v) => c.send({ t: 'road', v }), start: () => c.send({ t: 'start' }), kick: (slot) => c.send({ t: 'kick', slot }), leave: () => void leave(), copied: () => { snd.start(); snd.coin(); },
     fit: () => ui.over(quickFit(ui.set.fit.rider, ui.set.fit.id, (r, o) => { keepFit(o); c.update({ rider: r, outfit: o.id }); }, () => ui.closeOver())),
   }); ui.show(lobby.root); if (c.room) lobby.update(c.room, c.you, c.up);
 }
@@ -94,8 +99,8 @@ const waiting = (r: RoomView) => { const l = r.members.filter((m) => !m.out && !
 const results = (r: RoomView) => { shown = true; ui.hud(null); ui.over(finish(r, room!.you, () => room?.send({ t: 'again' }), () => void leave(), () => race?.nextMove())); };
 const toLobby = () => guard(async () => { if (busy) return; stop(); if (race) { race.restart(0); race.phase = 'attract'; } openLobby(); });
 const startRound = (r: RoomView) => guard(async () => {
-  const c = room; if (!c) return; while (busy) await new Promise((k) => setTimeout(k, 150)); shown = false; const list = r.members.filter((m) => !m.out).sort((a, b) => (a.slot === c.you ? -1 : b.slot === c.you ? 1 : a.slot - b.slot)), grid: Grid = { crew: list.map((m) => wear(isRider(m.rider) ? m.rider : 'kai', m.outfit)), names: list.map((m) => m.name), slots: list.map((m) => m.slot), season: r.season, tune: r.tune }; c.tracks.clear(); ui.closeOver();
-  const same = race?.season === grid.season && race.crew.length === grid.crew.length && race.crew.every((o, i) => o.id === grid.crew[i].id) && race.sameTune(grid.tune); if (same) race!.rejoin({ room: c, slots: grid.slots }, grid.names); else await load('race', grid);
+  const c = room; if (!c) return; while (busy) await new Promise((k) => setTimeout(k, 150)); shown = false; const list = r.members.filter((m) => !m.out).sort((a, b) => (a.slot === c.you ? -1 : b.slot === c.you ? 1 : a.slot - b.slot)), grid: Grid = { crew: list.map((m) => wear(isRider(m.rider) ? m.rider : 'kai', m.outfit)), names: list.map((m) => m.name), slots: list.map((m) => m.slot), season: r.season, road: cleanRoad(r.road), tune: r.tune }; c.tracks.clear(); ui.closeOver();
+  const same = race?.season === grid.season && race.road === grid.road && race.crew.length === grid.crew.length && race.crew.every((o, i) => o.id === grid.crew[i].id) && race.sameTune(grid.tune); if (same) race!.rejoin({ room: c, slots: grid.slots }, grid.names); else await load('race', grid);
   if (room !== c) return; const me = c.room?.members.find((m) => m.slot === c.you); if (!me || me.out || c.room!.round !== r.round) { await toLobby(); ui.ask('Race started without you', 'Loading took too long this time. You are in for the next one.', 'OK', () => {}); return; }
   ui.show(); lobby = undefined; begin('race'); c.send({ t: 'loaded', round: r.round }); if (c.room) waiting(c.room);
 });
@@ -114,8 +119,10 @@ const onPark: NonNullable<ParkMode['onEvent']> = (e) => {
   if (playing !== 'park') return; if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'save') ui.toast('Saved it'); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true); else if (e.t === 'combo' && e.mult > 1) ui.toast(n0(e.pts), `${e.mult} trick combo`);
   else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); const pay = parkCoins(p.score); earn(pay); ui.results('park', 'Time up', [['Stadium', park!.site.name], ['Best combo', n0(p.best)], ['Coins earned', `+${pay} (you have ${n0(coins())})`]], p.score, {}, () => park?.nextMove()); }, 3600);
 };
+let hudT = 0;
 function frame(dt: number) {
-  input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0;
+  input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0; if ((hudT -= dt) > 0) return; hudT = 0.05; // twenty readouts a second are plenty, and page layout is not free on slow phones
+ 
   if (playing === 'race' && race) { const s = race.sim, p = s.player, o = s.sk.slice(1).sort((a, b) => a.s - b.s), ahead = o.find((k) => k.s > p.s), behind = o.filter((k) => k.s <= p.s).pop(), g = ahead ? `${ahead.name} ${Math.round(ahead.s - p.s)} m ahead` : behind ? `${behind.name} ${Math.round(p.s - behind.s)} m behind` : ''; ui.race({ place: race.place, n: s.sk.length, bend: p.v > 13 && Math.abs(curvature(p.s + p.v * 0.9)) > 0.0052, time: p.finish || s.time, v: p.v, coins: p.coins, style: p.style, gap: s.started ? g : '', s: s.sk.map((k) => k.s) }); }
   else if (playing === 'park' && park) { const p = park.player; ui.park({ score: p.score, time: park.time, v: p.speed, combo: p.combo, pts: p.comboPts }); }
 }
@@ -126,11 +133,12 @@ addEventListener('pagehide', () => { if (room && !playing) room.send({ t: 'bye' 
 void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
   ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);
-  if (conf) { site = cleanSettings(conf.settings); mergeOutfits(conf.outfits ?? []); } ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
-  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; ui.set.fit = myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };
+  if (conf) { site = cleanSettings(conf.settings); mergeOutfits(conf.outfits ?? []); setPrices(site.prices, site.sale); } ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
+  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; keepWorn(CHARS.flatMap((k) => { const id = store.getItem(`ember.fit.${k.id}`); return id ? [wear(k.id, id)] : []; })); ui.set.fit = myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };
   // an invite link joins the room straight away; the world loads behind it
-  const code = new URLSearchParams(location.search).get('room')?.toUpperCase(); if (code && site.multiplayer && /^[A-Z0-9]{5}$/.test(code)) { connect(code); for (let i = 0; i < 30 && room && !room.room; i++) await new Promise((r) => setTimeout(r, 100)); const r = room?.room?.season; if (r) ui.set.season = r; }
-  await load('race'); engine.start(); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
+  const code = new URLSearchParams(location.search).get('room')?.toUpperCase(); if (code && site.multiplayer && /^[A-Z0-9]{5}$/.test(code)) { connect(code); for (let i = 0; i < 30 && room && !room.room; i++) await new Promise((r) => setTimeout(r, 100)); const r = room?.room; if (r) ui.set.season = r.season;
+  if (r?.road) ui.set.road = r.road; } 
+  await load('race'); engine.start(); pack.start({ road: ui.set.road, season: ui.set.season, rider: ui.set.fit }); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
   if (sessionStorage.getItem('ember.lowered')) { sessionStorage.removeItem('ember.lowered'); if (!room) ui.ask('Graphics lowered', 'Your device ran out of graphics memory at the last setting, so the game stepped down one level. You can change it in Settings.', 'OK', () => {}); }
 });
 (window as any).__ember = { get engine() { return engine; }, get race() { return race; }, get park() { return park; }, get room() { return room; }, input };

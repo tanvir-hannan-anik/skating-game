@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RaceSim, type SkInput } from '../src/race/sim';
 import * as K from '../src/race/track';
 const idle: SkInput = { steer: 0, push: false, brake: false, jump: false, slide: false, trick: false };
 const go = (o: Partial<SkInput> = {}): SkInput => ({ ...idle, push: true, ...o });
 
-describe('track', () => {
+describe.each(['hill', 'coast'] as const)('track: %s', (road) => {
+  beforeAll(() => K.setRoad(road)); afterAll(() => K.setRoad('hill'));
   it('is continuous and never folds onto itself inside the paved strip', () => {
     for (let s = 0; s < K.LENGTH - 2; s += 1) {
       const a = K.place(s, 0, 0, { x: 0, y: 0, z: 0 }), b = K.place(s + 1, 0, 0, { x: 0, y: 0, z: 0 });
@@ -75,4 +76,11 @@ describe('race sim', () => {
     const r = new RaceSim(['a', 'b', 'c', 'd'], 1, 3); r.started = true; let q = 1; const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647; let inp = go();
     for (let i = 0; i < 60 * 120; i++) { if (i % 20 === 0) inp = { steer: rnd() * 2 - 1, push: rnd() > 0.3, brake: rnd() > 0.9, jump: rnd() > 0.7, slide: rnd() > 0.7, trick: rnd() > 0.5 }; r.step(1 / 60, inp); for (const k of r.sk) { expect(Number.isFinite(k.s + k.x + k.h + k.v)).toBe(true); expect(Math.abs(k.x)).toBeLessThan(11.5); expect(k.h).toBeGreaterThan(-0.2); } }
   });
+});
+describe('coast road', () => {
+  beforeAll(() => K.setRoad('coast')); afterAll(() => K.setRoad('hill'));
+  it('is as fast as the hill, so scores compare, and rivals ride it cleanly', () => {
+    for (const seed of [1, 7]) { const r = new RaceSim(['a', 'b', 'c', 'd'], 1, seed); r.started = true; let bails = 0; for (let i = 0; i < 60 * 200 && r.sk.slice(1).some((k) => !k.finish); i++) { r.step(1 / 60, idle); r.player.s = Math.max(...r.sk.slice(1).map((k) => k.s)); r.player.x = -9; r.player.state = 'ride'; r.player.safe = 9; bails += r.ev.filter((e) => e.t === 'bail' && e.id > 0).length; } const t = r.sk.slice(1).map((k) => k.finish); console.log('coast', seed, t.map((x) => x.toFixed(1)), bails); for (const x of t) { expect(x).toBeGreaterThan(90); expect(x).toBeLessThan(165); } expect(bails).toBeLessThan(12); }
+  });
+  it('keeps riders on the grass or behind the rail, never in the sea', () => { let rail = 0; for (let s = 0; s < K.FINISH; s += 2) { if (K.railed(s)) rail++; expect(K.reach(s, 1)).toBeLessThanOrEqual(10.3); expect(K.reach(s, -1)).toBeLessThanOrEqual(10.3); for (const t of [-10.3, 10.3]) { const p = K.place(s, t, 0, { x: 0, y: 0, z: 0 }); expect(K.roadY(s) + K.terrain(s, t, p.x, p.z)).toBeGreaterThan(4); } } expect(rail).toBeGreaterThan(60); });
 });

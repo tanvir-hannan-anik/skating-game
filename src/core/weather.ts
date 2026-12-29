@@ -5,7 +5,7 @@ import type { Grade } from './post';
 export { SEASONS, type Season } from './weather-names';
 import type { Season } from './weather-names';
 export interface Look {
-  sky: 'clear' | 'autumn' | 'rain' | 'sunset'; sun: T.Vector3; key: number; keyI: number; glow: [number, number, number]; hemi: [number, number, number]; fog: [number, number, number]; fogD: number; mist: number; skyK: number; env: number;
+  sky: 'clear' | 'autumn' | 'rain' | 'sunset' | 'coast-clear' | 'coast-autumn' | 'coast-rain'; /** the panorama is shown exactly as painted */ painted?: boolean; sun: T.Vector3; key: number; keyI: number; glow: [number, number, number]; hemi: [number, number, number]; fog: [number, number, number]; fogD: number; mist: number; skyK: number; env: number;
   leaves: number[]; pine: boolean; ground: 'forest_leaves_02' | 'leafy_grass'; groundTint: number; far: [number, number, number]; grass: [number, number]; grassK: number; falling: number; litter: number;
   wet: number; puddles: number; rain: number; water: number; shafts: number; /** strength of drifting cloud shadows */ cloud: number; /** brightness of the asphalt */ road: number; /** how much sky the lake shows */ lake: number; /** sharpness of cast shadows: small = crisp */ soft: number; grade: Grade; ambLeaf: [number, number, number]; dust: number;
 }
@@ -18,6 +18,13 @@ export const RACE: Record<Season, Look> = {
     wet: 0, puddles: 0, rain: 0, water: 0x1f6483, shafts: 0.24, cloud: 0.3, road: 2.1, lake: 0.6, soft: 1.3, dust: 0xc9a988, ambLeaf: [0.42, 0.34, 0.32], grade: { lo: [0.98, 0.96, 1.06], hi: [1.04, 1.0, 0.94], sat: 1.16, con: 0.15, bloom: 0.5, exposure: 1.04, ao: 2.4 } },
   rain: { sky: 'rain', sun: S(-60, 50), key: 0xe2ecf5, keyI: 2.1, glow: [0.62, 0.7, 0.76], hemi: [0xd3e2ee, 0x9fb59a, 2.55], fog: [0.46, 0.55, 0.62], fogD: 0.00105, mist: 0.5, skyK: 1.0, env: 1.25, leaves: WETG, pine: true, ground: 'leafy_grass', groundTint: 0x86b066, far: [0x3b6a42, 0x35603e, 0x75837f], grass: [0x2f6a34, 0x7fb85a], grassK: 1, falling: 0.18, litter: 0.12,
     wet: 1, puddles: 1.15, rain: 1, water: 0x2c4f5c, shafts: 0, cloud: 0, road: 2, lake: 0.55, soft: 2.6, dust: 0xaebcc4, ambLeaf: [0.5, 0.56, 0.55], grade: { lo: [0.95, 0.99, 1.08], hi: [0.99, 1.01, 1.02], sat: 1.05, con: 0.14, bloom: 0.62, exposure: 1.1, ao: 1.6 } },
+};
+/** The coast road is painted, so its light only decides where shadows fall; the colours live in race/coast.ts. */
+const CEL = { painted: true, skyK: 1, dust: 0xb9c0cf, road: 1 } as const;
+export const COAST: Record<Season, Look> = {
+  clear: { ...RACE.clear, ...CEL, sky: 'coast-clear', sun: S(-128, 47), glow: [1, 0.97, 0.9], fog: [0.36, 0.66, 0.9], fogD: 0.00028, mist: 0, env: 1, puddles: 1.12, wet: 0.12, shafts: 0, cloud: 0.6, falling: 0.1, litter: 0, soft: 1.1, water: 0x2f86c8, grade: { lo: [1, 1, 1.02], hi: [1, 1, 1], sat: 1.06, con: 0.08, bloom: 0.3, exposure: 1.1, ao: 0.9 } },
+  autumn: { ...RACE.autumn, ...CEL, sky: 'coast-autumn', sun: S(-122, 34), fog: [0.86, 0.68, 0.5], fogD: 0.00028, mist: 0, env: 1, shafts: 0, cloud: 0.5, falling: 1, litter: 0, soft: 1.1, water: 0x3a6fae, grade: { lo: [1, 0.99, 1.02], hi: [1.01, 1, 0.98], sat: 1.05, con: 0.08, bloom: 0.34, exposure: 1.05, ao: 0.9 } },
+  rain: { ...RACE.rain, ...CEL, sky: 'coast-rain', sun: S(-120, 52), fog: [0.42, 0.52, 0.6], fogD: 0.0011, mist: 0, env: 1.1, litter: 0, soft: 2.4, water: 0x3d5f74, grade: { lo: [1, 1, 1.03], hi: [1, 1, 1.01], sat: 1, con: 0.08, bloom: 0.4, exposure: 1.08, ao: 0.8 } },
 };
 /** A stadium after dark: floodlights and neon carry the scene, the season still decides rain and puddles. */
 export const atNight = (l: Look): Look => ({ ...l, sky: 'sunset', sun: S(-120, 52), key: 0xc4d4ff, keyI: 2.3, glow: [0.55, 0.62, 0.95], hemi: [0x6470b8, 0x40304a, 0.95], fog: [0.045, 0.05, 0.12], fogD: Math.max(l.fogD, 0.0032), mist: l.mist * 0.5, skyK: 0.13, env: 0.55, cloud: 0, shafts: 0, dust: 0x8a90b0, ambLeaf: [0.2, 0.2, 0.32], water: 0x101a3a, grade: { lo: [0.94, 0.95, 1.12], hi: [1.02, 0.99, 1.04], sat: 1.22, con: 0.24, bloom: 0.95, exposure: 1.25, ao: 1.8 } });

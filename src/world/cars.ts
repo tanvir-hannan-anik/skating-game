@@ -3,6 +3,7 @@ import { Batch, outward, surface as raw, xf } from '../core/geo';
 import type { CarKind } from '../race/sim';
 import { CAR_DIMS } from '../race/sim';
 import { clamp, smooth } from '../core/noise';
+import { toon } from '../core/toon';
 
 /** side silhouettes: [z, height] from tail (-1) to nose (+1), z normalised to half length, heights in metres */
 interface Spec { belt: [number, number][]; roof?: [number, number][]; clr: number; wheel: number; ax: [number, number]; box?: boolean }
@@ -62,17 +63,34 @@ const shared = {
 };
 const tailOff = new T.MeshStandardMaterial({ color: 0x5a0a08, emissive: 0xff1a0c, emissiveIntensity: 1.3, roughness: 0.3 }), tailOn = new T.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1a0c, emissiveIntensity: 7 }), bOff = new T.MeshStandardMaterial({ color: 0x7a3a0a, roughness: 0.4 }), bOn = new T.MeshStandardMaterial({ color: 0xffa030, emissive: 0xff8a10, emissiveIntensity: 7 });
 
+/** `full`: every part with its own material, for strong graphics chips. `lean`: one mesh for the body, one per axle and the glass. `cel`: the same in flat tones. A full car is 23 draw calls, a lean one 5. */
+export type CarStyle = 'full' | 'lean' | 'cel';
+const FLAT: Record<string, number> = { glass: 0x232c3d, dark: 0x1b1c22, chrome: 0xc2c8d2, plate: 0xe9e2c9, head: 0xfff6dc, signlit: 0xffd27a, tail: 0xb3231a, blinkL: 0xc8741e, blinkR: 0xc8741e, tyre: 0x202027 }, lean = new Map<string, { body: T.BufferGeometry; glass?: T.BufferGeometry; axle: T.BufferGeometry }>();
+const leanMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.15 }); let celMat: T.Material | undefined;
+function leanGeo(kind: CarKind, paint: number, cel: boolean, geo: Map<string, T.BufferGeometry>) {
+  const key = `${kind}${paint}${cel}`; let r = lean.get(key); if (r) return r; const b = new Batch(), w = new Batch(), hw = CAR_DIMS[kind][1];
+  for (const [k, g] of geo) if (k.startsWith('w_')) for (const x of [-1, 1]) w.add('w', g, { m: xf(x * (hw - 0.13), 0, 0), color: FLAT[k.slice(2)] }); else if (k === 'glass' && !cel) continue; else b.add('b', g, { color: k === 'paint' ? new T.Color(paint).lerp(new T.Color(1, 1, 1), cel ? 0.1 : 0) : FLAT[k] ?? 0x333333 });
+  r = { body: b.merged().get('b')!, glass: cel ? undefined : geo.get('glass'), axle: w.merged().get('w')! }; lean.set(key, r); return r;
+}
 export class CarModel {
   g = new T.Group(); private wheels: T.Object3D[] = []; private tail!: T.Mesh; private bl!: T.Mesh; private br!: T.Mesh; private r: number; private body = new T.Group(); private nod = 0;
-  constructor(kind: CarKind, color: number, blob: T.Material) {
+  constructor(kind: CarKind, color: number, blob: T.Material, style: CarStyle = 'full') {
     let geo = cache.get(kind); if (!geo) cache.set(kind, (geo = build(kind))); const c = kind === 'taxi' ? 0xe9a51c : kind === 'bus' ? 0xb5381f : PAINT[color % PAINT.length];
+    const blobAt = (hl: number, hw: number) => { const sh = new T.Mesh(new T.PlaneGeometry(hw * 2.9, hl * 2.35).rotateX(-Math.PI / 2), blob); sh.position.y = 0.02; sh.renderOrder = 1; this.g.add(sh); };
+    if (style !== 'full') {
+      const [hl, hw] = CAR_DIMS[kind], s = S[kind], q = leanGeo(kind, c, style === 'cel', geo), mat = style === 'cel' ? (celMat ??= toon(new T.MeshLambertMaterial({ vertexColors: true }), 'flat')) : leanMat; this.r = s.wheel; this.g.add(this.body);
+      const add = (g: T.BufferGeometry, m: T.Material, to: T.Object3D, cast = true) => { const o = new T.Mesh(g, m); o.castShadow = cast; o.receiveShadow = cast; to.add(o); return o; }; add(q.body, mat, this.body); if (q.glass) add(q.glass, shared.glass, this.body, false);
+      for (const z of s.ax) { const w = add(q.axle, mat, this.g, false); w.position.set(0, s.wheel, z * hl); this.wheels.push(w); } // lit lamps are drawn only while they are on
+      this.lamps = true; this.tail = add(geo.get('tail')!, tailOn, this.body, false); this.bl = add(geo.get('blinkL')!, bOn, this.body, false); this.br = add(geo.get('blinkR')!, bOn, this.body, false); for (const l of [this.tail, this.bl, this.br]) { l.scale.setScalar(1.004); l.visible = false; } blobAt(hl, hw); return;
+    }
     const paint = new T.MeshPhysicalMaterial({ color: c, roughness: 0.42, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.1 }); const [hl, hw] = CAR_DIMS[kind], s = S[kind]; this.r = s.wheel; this.g.add(this.body);
     for (const [k, g] of geo) { if (k.startsWith('w_')) continue; const mat = k === 'paint' ? paint : k === 'tail' ? tailOff : k.startsWith('blink') ? bOff : (shared as any)[k]; const m = new T.Mesh(g, mat); m.castShadow = k === 'paint' || k === 'glass'; m.receiveShadow = k === 'paint'; this.body.add(m); if (k === 'tail') this.tail = m; if (k === 'blinkL') this.bl = m; if (k === 'blinkR') this.br = m; }
     for (const z of s.ax) for (const x of [-1, 1]) { const w = new T.Group(); w.position.set(x * (hw - 0.13), s.wheel, z * hl); for (const k of ['tyre', 'chrome']) { const m = new T.Mesh(geo.get('w_' + k)!, (shared as any)[k]); m.castShadow = k === 'tyre'; w.add(m); } this.g.add(w); this.wheels.push(w); }
-    const sh = new T.Mesh(new T.PlaneGeometry(hw * 2.9, hl * 2.35).rotateX(-Math.PI / 2), blob); sh.position.y = 0.02; sh.renderOrder = 1; this.g.add(sh);
+    blobAt(hl, hw);
   }
+  private lamps = false;
   update(dt: number, v: number, brake: boolean, blink: number, t: number) {
-    for (const w of this.wheels) w.rotation.x += (v * dt) / this.r; this.tail.material = brake ? tailOn : tailOff; const on = Math.sin(t * 11) > 0; this.bl.material = blink < 0 && on ? bOn : bOff; this.br.material = blink > 0 && on ? bOn : bOff;
+    for (const w of this.wheels) w.rotation.x += (v * dt) / this.r; const on = Math.sin(t * 11) > 0; if (this.lamps) { this.tail.visible = brake; this.bl.visible = blink < 0 && on; this.br.visible = blink > 0 && on; } else { this.tail.material = brake ? tailOn : tailOff; this.bl.material = blink < 0 && on ? bOn : bOff; this.br.material = blink > 0 && on ? bOn : bOff; }
     this.nod += ((brake ? 0.018 : 0) - this.nod) * Math.min(1, dt * 6); this.body.rotation.x = this.nod;
   }
 }

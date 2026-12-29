@@ -21,7 +21,7 @@ export class RoomClient {
   room?: RoomView; you = -1; up = false; private ws?: WebSocket; private dead = false; private tries = 0; private off = 0; private rtt = 1e9; private beat = 0; private pongAt = 0; private lastSend = 0; tracks = new Map<number, Track>(); listen: (e: RoomEvent) => void = () => {};
   readonly pid: string;
   constructor(readonly code: string, public me: { name: string; rider: string; outfit: string }) { const k = 'ember.pid'; let p = sessionStorage.getItem(k); if (!p) sessionStorage.setItem(k, (p = crypto.randomUUID())); this.pid = p; this.open(); document.addEventListener('visibilitychange', this.wake); addEventListener('online', this.wake); }
-  static async create(season: string): Promise<string> { const r = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ season }), signal: AbortSignal.timeout(12000) }), b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error ?? "Couldn't make a room."); return b.code; }
+  static async create(season: string, road: string): Promise<string> { const r = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ season, road }), signal: AbortSignal.timeout(12000) }), b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error ?? "Couldn't make a room."); return b.code; }
   private wake = () => { if (!document.hidden && !this.up && !this.dead) { this.tries = 0; this.open(); } };
   private open() {
     if (this.dead) return; const old = this.ws; if (old && old.readyState < 2) return; const w = (this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/rooms/${this.code}/ws`));

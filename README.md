@@ -28,6 +28,16 @@ Three.js + TypeScript + Vite, served by a Cloudflare Worker. Rooms run on Durabl
 
 Standard, High and Ultra are fixed presets in `src/core/quality.ts`; phones and tablets get their own version of each (more resolution and multisampling, no memory-hungry passes), capped to what the graphics chip reports. If a chosen level turns out unplayable it is eased down while it runs, and if the device takes the graphics context away the game reloads one level lower. Auto picks one from the device, then `src/core/governor.ts` turns single features down or up from measured frame times and remembers where it settled. Wet roads keep their planar mirror at every level.
 
+Riders carry their own light and are shown in fixed on-screen colours: `src/core/display.ts` inverts exposure, tone mapping and the season's grade into a small lookup table, so a face looks the same at every level, in every weather and stadium. Levels change resolution, shadows and scenery, never the rider.
+
+## Roads
+
+`src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route. Bridge hill is built by `scenery.ts`; Sky coast by `coast.ts` in cel shading (`src/core/toon.ts`): vertex colours, no ground textures, few draw calls, so it is the default for new players and the lightest thing to run. Its skies are painted by `tools/skypaint/paint.py`. Both roads have the same length. Online the host picks the road in the lobby.
+
+## Background downloads
+
+`tools/pwa.ts` writes `pack.json` (every file with its size and hash) and `sw.js` after a build. `src/core/pack.ts` then fetches what the player will need next, one small file at a time: everything on Wi-Fi, about 9 MB on metered or unknown phone connections, nothing with data saver or 2G. Players can switch it off in Settings. Files are replaced by hash, so a deploy never leaves old art behind, and the game opens offline.
+
 ## Races
 
 Obstacles, coins and traffic come from a seed that changes every race (`RaceSim`), so no two are alike; the roadside, houses and puddles have their own seed that lasts as long as the loaded world. Online, both seeds are derived from the room code and round, so everyone gets the same road. After the line riders park, step off the board and dance (`src/skater/dance.ts`).
@@ -38,7 +48,7 @@ The host makes a room and shares `/?room=CODE`; opening that link joins it. `wor
 
 ## Wardrobe
 
-Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). Deck graphics are painted in code (`deckart.ts`, also the shop thumbnails) and premium boards leave a trail (`trail.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them and add recoloured versions without a deploy. New garments come from `tools/charlab/roster.ts` (see below).
+Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). Deck graphics are painted in code (`deckart.ts`, also the shop thumbnails) and premium boards leave a trail (`trail.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them, add recoloured versions, and set prices and discounts without a deploy: `shared/prices.ts` holds the rules (the bigger of the item's discount and the store-wide sale applies, the starter rider stays free, and what a player already wears stays theirs). New garments come from `tools/charlab/roster.ts` (see below).
 
 ## Stadiums
 
@@ -70,7 +80,7 @@ Optional. The browser crops a photo to 96 px and re-encodes it, `shared/avatar.t
 
 ## Rebuilding the riders
 
-Run `npm run assets` once to fetch the source avatars, then `npm run dev` and open `/tools/charlab/`. In the console, `await run()` returns the packed riders; save that JSON and run `node tools/charlab/save.mjs file.json`. `/tools/charlab/view.html` previews them with the in-game shader.
+Run `npm run assets` once to fetch the source avatars, then `npm run dev` and open `/tools/charlab/`. In the console, `await run()` returns the packed riders; save that JSON and run `node tools/charlab/save.mjs file.json` (models are stored gzipped). `/tools/charlab/view.html` previews them with the in-game shader.
 
 Secrets live in `.env` (database owner) and `.dev.vars` (limited `skate_app` and `skate_admin` roles). Both are git-ignored.
 

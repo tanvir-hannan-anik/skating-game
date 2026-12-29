@@ -1,6 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { CODE, makeCode } from '../shared/protocol';
-import { cleanSettings, type Settings } from '../shared/settings';
+import { cleanRoad, cleanSettings, type Settings } from '../shared/settings';
 import { admin } from './admin';
 import { json, type Env } from './env';
 import { parseScore } from './validate';
@@ -27,7 +27,7 @@ export default {
       const o = req.headers.get('origin'), foreign = !!o && o !== u.origin; if (foreign && (req.method !== 'GET' || req.headers.get('upgrade'))) return json({ error: 'Not allowed.' }, 403);
       if (p === '/api/config' && req.method === 'GET') return json(await config(env));
       if (p === '/api/scores') return await scores(req, env, u, ip);
-      if (p === '/api/rooms' && req.method === 'POST') { const { settings: s } = await config(env); if (!s.multiplayer || s.maintenance) return json({ error: 'Multiplayer is closed right now.' }, 403); if (!(await env.ROOM_LIMIT.limit({ key: ip })).success) return json({ error: 'Too many rooms. Wait a minute.' }, 429); const b: any = await req.json().catch(() => ({})), season = ['clear', 'autumn', 'rain'].includes(b?.season) ? b.season : s.defaultSeason; for (let i = 0; i < 5; i++) { const code = makeCode(); if (await env.ROOMS.get(env.ROOMS.idFromName(code)).open(code, season, s.race)) return json({ code }, 201); } return json({ error: "Couldn't make a room. Try again." }, 503); }
+      if (p === '/api/rooms' && req.method === 'POST') { const { settings: s } = await config(env); if (!s.multiplayer || s.maintenance) return json({ error: 'Multiplayer is closed right now.' }, 403); if (!(await env.ROOM_LIMIT.limit({ key: ip })).success) return json({ error: 'Too many rooms. Wait a minute.' }, 429); const b: any = await req.json().catch(() => ({})), season = ['clear', 'autumn', 'rain'].includes(b?.season) ? b.season : s.defaultSeason; for (let i = 0; i < 5; i++) { const code = makeCode(); if (await env.ROOMS.get(env.ROOMS.idFromName(code)).open(code, season, s.race, cleanRoad(b?.road))) return json({ code }, 201); } return json({ error: "Couldn't make a room. Try again." }, 503); }
       const r = p.match(/^\/api\/rooms\/([A-Z0-9]{5})(\/ws)?$/); if (r) { if (!CODE.test(r[1])) return json({ error: 'That room code is not valid.' }, 404); const room = env.ROOMS.get(env.ROOMS.idFromName(r[1])); if (r[2]) return req.headers.get('upgrade') === 'websocket' ? room.fetch(req) : json({ error: 'Expected a WebSocket.' }, 426); const info = await room.peek(); return info ? json(info) : json({ error: 'This room has closed.' }, 404); }
       return json({ error: 'Not found.' }, 404);
     } catch (e) { console.error(p, e instanceof Error ? e.message : e); return json({ error: 'Something went wrong on our side. Try again.' }, 503); }

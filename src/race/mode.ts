@@ -3,7 +3,9 @@ import { Assets, U, WET, setFogSun } from '../core/assets';
 import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
 import { Ripples } from '../core/ripples';
 import { Mirror } from '../core/mirror';
-import { RACE, type Look, type Season } from '../core/weather';
+import { COAST, RACE, type Look, type Season } from '../core/weather';
+import { keepColours } from '../core/display';
+import { buildCoast } from './coast';
 import { PuddleMap } from './wet';
 import { clamp, damp, lerp, smooth } from '../core/noise';
 import type { Input } from '../core/input';
@@ -30,7 +32,7 @@ export interface Online { room: RoomClient; /** room slot of each rider, the loc
 export type RacePhase = 'attract' | 'dress' | 'wait' | 'intro' | 'count' | 'race' | 'done';
 
 export class RaceMode implements Mode {
-  scene = new T.Scene(); camera = new T.PerspectiveCamera(60, 1, 0.3, 6000); blur = 0; hurt = 0; look!: Look; sun!: T.Vector3; shafts = 0; glow: [number, number, number] = [1, 1, 1]; grade!: Look['grade']; season!: Season;
+  scene = new T.Scene(); camera = new T.PerspectiveCamera(60, 1, 0.3, 6000); blur = 0; hurt = 0; look!: Look; sun!: T.Vector3; shafts = 0; glow: [number, number, number] = [1, 1, 1]; grade!: Look['grade']; season!: Season; road!: K.RoadId;
   sim: RaceSim; phase: RacePhase = 'attract'; phaseT = 0; private rigs: SkaterRig[] = []; private poses: Pose[] = []; private cars: CarModel[] = []; private env!: RaceScene;
   light = new SunLight(0xffffff, 4); private rip?: Ripples; focus: T.Vector3 | null = null; private mirror?: Mirror; private pud!: PuddleMap; private rain?: Rain; private patter?: RainSplash; private haze = [0xffffff]; private wetU = { value: 0 }; private vel = V(); private wasIn: boolean[] = []; private leaves!: FallingLeaves; fx!: Burst; private coin!: T.InstancedMesh; private sky?: { dome: T.Mesh; dispose(): void };
   private cp = V(0, 3, 6); private aim = V(); private shake = 0; private roll = 0; private yawOff = 0; private fov = 60; private yv: number[] = []; private combo = 0; private comboT = 0; private count = 4; private air: { up: boolean; vh: number; t: number; k: number; tilt: number }[] = []; private dip = 0; private dipV = 0; private move = -1; onEvent?: (e: Ev | { t: 'count'; n: number } | { t: 'done' }) => void;
@@ -40,18 +42,21 @@ export class RaceMode implements Mode {
   static worldFor(o?: Online) { return o ? hash(o.room.code) : RaceMode.roll ?? dice(); }
   private fresh(d: number) { const o = this.online; return new RaceSim(this.names, d, o ? hash(`${o.room.code}:${o.room.room?.round ?? 0}`) : RaceMode.roll ?? dice(), { tune: this.tune, grid: o?.slots, world: this.world }); }
 
-  static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, crew: Outfit[], names: string[], difficulty: number, tune: Tune, online: Online | undefined, season: Season, tick: (t: string) => Promise<void>) {
-    const m = new RaceMode(a, q, snd, crew, names, difficulty, tune, online, RaceMode.worldFor(online)), s = m.scene, l = (m.look = RACE[season]); m.season = season; m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts; m.glow = l.glow;
+  static async load(r: T.WebGLRenderer, a: Assets, q: Quality, snd: Sound, crew: Outfit[], names: string[], difficulty: number, tune: Tune, online: Online | undefined, season: Season, road: K.RoadId, tick: (t: string) => Promise<void>) {
+    K.setRoad(road); const m = new RaceMode(a, q, snd, crew, names, difficulty, tune, online, RaceMode.worldFor(online)), s = m.scene, l = (m.look = (road === 'coast' ? COAST : RACE)[season]); m.season = season; m.road = road; keepColours(l.grade); m.sun = l.sun; m.grade = l.grade; m.shafts = l.shafts; m.glow = l.glow;
     setFogSun(l.sun, l.rain ? [1, 1, 1] : season === 'autumn' ? [1.28, 1.08, 0.88] : [1.12, 1.08, 1.0], [l.mist * 0.5, 4, 0.035]); U.sunDir.value.copy(l.sun); U.sunColor.value.setRGB(...l.glow); U.wind.value = season === 'autumn' ? 1.15 : l.rain ? 1.6 : 1;
     s.fog = new T.FogExp2(new T.Color(...l.fog), l.fogD); m.camera.far = q.far;
     await tick(l.rain ? 'Gathering the clouds' : 'Raising the sun'); const map = a.tex(`sky/${l.sky}.webp`, true); await a.ready(map); m.sky = makeSky(r, s, a, l, map);
     const hemi = new T.HemisphereLight(l.hemi[0], l.hemi[1], l.hemi[2]); s.add(hemi); hemi.layers.enable(1);
-    m.pud = new PuddleMap(l.puddles, m.world); m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.tPud.value = m.pud.tex; WET.uRefOn.value = 0; if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 22, l.rain); U.cloud.value = l.cloud;
+    m.pud = new PuddleMap(l.puddles, m.world); m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.tPud.value = m.pud.tex; WET.uRefOn.value = 0; if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 22, l.rain); U.cloud.value = l.painted ? 0 : l.cloud;
     const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); k.position.copy(l.sun); k.shadow.camera.near = 0.5; k.shadow.camera.far = q.shadowDist; k.shadow.bias = -0.0004; k.shadow.normalBias = 0.05; k.shadow.radius = l.soft; s.add(k);
-    await tick('Paving the road'); m.env = buildRace(s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles), m.world);
+    await tick('Paving the road'); m.env = (road === 'coast' ? buildCoast : buildRace)(s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles), m.world);
     await tick('Shaking the trees'); m.leaves = new FallingLeaves(Math.round(q.leaves * l.falling), l.leaves, m.env.leafT, new T.Color(...l.ambLeaf)); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); m.patter = new RainSplash(Math.round(q.rain * 0.42), new T.Color(...l.fog).lerp(new T.Color(1, 1, 1), 0.55)); s.add(m.patter.mesh); } s.add(m.leaves.mesh); m.fx = new Burst(q.tier === 'lite' ? 260 : l.puddles ? 1000 : 340, new T.Color(...l.glow).lerp(new T.Color(1, 1, 1), 0.3)); s.add(m.fx.mesh); { const sky = new T.Color(...l.fog).lerp(new T.Color(1, 1, 1), l.rain ? 0.35 : 0.5), w = m.fx.water; w.wSky.value.copy(sky); w.wDeep.value.copy(sky).multiplyScalar(0.24).lerp(new T.Color(l.water), 0.25); w.wSun.value.setRGB(...l.glow).multiplyScalar(l.rain ? 0.35 : 1.6); m.haze = [sky.getHex()]; }
-    m.cars = m.sim.cars.map((c) => { const x = new CarModel(c.kind, c.color, m.env.blob); s.add(x.g); x.g.traverse((o) => { if ((o as T.Mesh).material !== m.env.blob) o.layers.enable(1); }); return x; });
-    m.makeCoins(); await tick('Calling the crew'); m.rigs = await Promise.all(crew.map((c) => SkaterRig.load(a, c, m.wetU))); m.rigs.forEach((g) => { g.layer(1); s.add(g.root); m.poses.push(restPose()); m.yv.push(0); });
+    m.cars = m.sim.cars.map((c) => { const x = new CarModel(c.kind, c.color, m.env.blob, l.painted ? 'cel' : q.tier === 'high' || q.tier === 'ultra' ? 'full' : 'lean'); s.add(x.g); x.g.traverse((o) => { if ((o as T.Mesh).material !== m.env.blob) o.layers.enable(1); }); return x; });
+    m.makeCoins(); await tick('Calling the crew'); crew.forEach(() => { m.poses.push(restPose()); m.yv.push(0); });
+    const join = async (c: Outfit, i: number) => { const g = await SkaterRig.load(a, c, m.wetU); if (m.gone) { g.dispose(); return; } g.layer(1); s.add(g.root); m.rigs[i] = g; };
+    // On a slow connection the menu should not wait for the rivals: they step into the picture as they arrive, and a race starts once all are here.
+    const rest = () => Promise.all(crew.slice(1).map((c, i) => join(c, i + 1))).then(() => { m.whole = true; }); if (online) { await Promise.all([join(crew[0], 0), rest()]); } else { await join(crew[0], 0); m.crewIn = rest(); m.crewIn.catch(() => {}); }
     for (let i = 0; i < 2; i++) m.sync(0.016); m.cam(1, true); return m;
   }
   private makeCoins() {
@@ -94,7 +99,7 @@ export class RaceMode implements Mode {
   private events() {
     const s = this.snd, me = 0;
     for (const e of this.sim.ev) {
-      const k = 'id' in e ? this.sim.sk[e.id] : undefined, mine = k?.id === me, at = k ? this.rigs[k.id].root.position.clone() : V(), fwd = k ? V(Math.sin(K.heading(k.s)), 0, -Math.cos(K.heading(k.s))).multiplyScalar(k.v) : V();
+      const k = 'id' in e ? this.sim.sk[e.id] : undefined, mine = k?.id === me, at = (k && this.rigs[k.id]?.root.position.clone()) ?? V(), fwd = k ? V(Math.sin(K.heading(k.s)), 0, -Math.cos(K.heading(k.s))).multiplyScalar(k.v) : V();
       if (e.t === 'coin') { this.combo++; this.comboT = 1.2; s.coin(this.combo); const c = this.sim.coins[e.i], q = K.place(c.s, c.x, c.h, V()); this.fx.emit('star', 12, q, { vel: fwd.clone().multiplyScalar(0.75), spread: 3.4, up: 2.4, size: [0.17, 0.02], life: 0.55, color: [0xffc23a, 0xffe08a], alpha: 1 }); }
       if (e.t === 'jump' && mine) s.pop(); if (e.t === 'push' && mine) s.push();
       if (e.t === 'land') { if (mine) { s.land(e.k); this.shake = Math.max(this.shake, e.k * 0.22); this.dipV -= 0.5 + e.k * 1.1; } this.fx.emit('dust', 9, at, { vel: fwd.clone().multiplyScalar(0.45), spread: 2.2, up: 0.7, size: [0.15, 0.95], life: 0.65, color: [this.look.dust], alpha: 0.26 }); this.fx.emit('leaf', 7, at, { vel: fwd.clone().multiplyScalar(0.4), spread: 2.6, up: 2.4, size: [0.13, 0.13], life: 1.2, color: this.look.leaves, jitter: 0.7 }); }
@@ -106,7 +111,10 @@ export class RaceMode implements Mode {
       if (mine || e.t === 'finish') this.onEvent?.(e);
     }
   }
+  /** every rider has loaded */ whole = false; crewIn: Promise<void> = Promise.resolve(); private gone = false;
+  private owed: number[] = []; private beat = 0;
   private sync(dt: number) {
+    this.beat++; const hiRes = this.q.tier === 'high' || this.q.tier === 'ultra' || this.phase === 'attract' || this.phase === 'done';
     const sim = this.sim, t = U.time.value, m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(); this.comboT -= dt; if (this.comboT < 0) this.combo = 0;
     sim.sk.forEach((k, i) => {
       const rig = this.rigs[i]; if (!rig) return; const po = this.poses[i], h = K.heading(k.s), cv = K.curvature(k.s), yaw = Math.atan2(k.vx, Math.max(k.v, 3)) * 0.85;
@@ -119,8 +127,9 @@ export class RaceMode implements Mode {
       if (this.phase === 'attract' && i) K.place([0, 26.4, 28.2, 25][i], [0, 0.1, -1.9, -4.6][i], 0.035, rig.root.position); // framed clear of the menu
       if (k.state === 'ride' && !sim.started) { po.pushT = -1; po.crouch = 0.12 + 0.05 * Math.sin(t * 1.6 + i); }
       rig.ground(k.state === 'bail' ? 9 : Math.max(0, k.h - sim.base(k.s, k.x)));
-      rig.update(dt, po); rig.root.visible = Math.abs(k.s - sim.player.s) < 260 && !(this.phase === 'dress' && i) && !(k.net && this.online?.room.room?.members.find((m) => m.slot === this.online!.slots[i])?.out); if (k.state !== 'bail' && k.safe > 0 && k.id === 0) rig.root.visible = Math.sin(t * 26) > -0.55;
-      { const g = Math.abs(k.s - sim.player.s), hi = this.q.tier === 'high' || this.q.tier === 'ultra'; rig.detail(i === 0 || g < (hi ? 26 : 11) || this.phase === 'attract' || this.phase === 'wait', i === 0 || (hi && g < 14) || this.phase === 'attract'); }
+      { const gap = i ? Math.abs(k.s - sim.player.s) : 0; this.owed[i] = (this.owed[i] ?? 0) + dt; if (dt > 0.1 || !i || (gap < 30 && (hiRes || (this.beat + i) % 2 === 0)) || (gap < 260 && (this.beat + i) % 3 === 0)) { rig.update(this.owed[i], po); this.owed[i] = 0; } } // far riders move their limbs at a third of the rate
+      rig.root.visible = Math.abs(k.s - sim.player.s) < 260 && !(this.phase === 'dress' && i) && !(k.net && this.online?.room.room?.members.find((m) => m.slot === this.online!.slots[i])?.out); if (k.state !== 'bail' && k.safe > 0 && k.id === 0) rig.root.visible = Math.sin(t * 26) > -0.55;
+      { const g = Math.abs(k.s - sim.player.s), hi = this.q.tier === 'high' || this.q.tier === 'ultra'; rig.detail(i === 0 || g < (hi ? 26 : 8) || this.phase === 'attract' || this.phase === 'wait', i === 0 || (hi && g < 14) || this.phase === 'attract'); }
       const f = V(Math.sin(h), 0, -Math.cos(h)), side = V(Math.cos(h), 0, Math.sin(h)), base = rig.root.position, pool = k.state === 'ride' ? this.pud.at(k.s, k.x) * Math.min(1, this.look.puddles) : 0, wet = Math.max(pool, this.look.wet * 0.35), close = Math.abs(k.s - sim.player.s) < 45;
       if (close && k.v > 3 && k.state === 'ride' && wet > 0.12) this.spray(k, i, base, f, side, pool, wet, dt);
       if (pool > 0.5 && !this.wasIn[i] && close && k.v > 3) { // hitting the edge of a puddle throws a curtain up on both sides
@@ -167,13 +176,22 @@ export class RaceMode implements Mode {
     this.shake = damp(this.shake, 0, 5, dt); const sh = this.shake * 0.11 + blur * 0.006; { const h = Math.min(dt, 0.033); this.dipV += (-this.dip * 190 - this.dipV * 17) * h; this.dip += this.dipV * h; } C.position.copy(this.cp).add(V(Math.sin(t * 47) * sh, Math.sin(t * 59 + 1) * sh + this.dip, 0)); C.up.set(0, 1, 0); C.lookAt(this.aim); this.roll = damp(this.roll, rl, 5, dt); C.rotateZ(this.roll); C.fov = this.fov; C.updateProjectionMatrix(); C.updateMatrixWorld(); this.blur = damp(this.blur, blur, 6, dt);
   }
   pre(r: T.WebGLRenderer, dt: number) {
-    if (this.rip) { const p = this.sim.player, C = K.place(p.s + 5, clamp(p.x, -5, 5), 0, V()); for (const k of this.sim.sk) { const q = this.rigs[k.id].root.position, pool = k.state === 'ride' && Math.abs(k.s - p.s) < 16 ? this.pud.at(k.s, k.x) : 0; this.rip.wake(k.id, q.x, q.z, pool > 0.2 ? pool * clamp(k.v / 24, 0.08, 0.42) : 0); } this.rip.update(r, dt, C.x, C.z, U.time.value); }
+    if (this.rip) { const p = this.sim.player, C = K.place(p.s + 5, clamp(p.x, -5, 5), 0, V()); for (const k of this.sim.sk) { if (!this.rigs[k.id]) continue; const q = this.rigs[k.id].root.position, pool = k.state === 'ride' && Math.abs(k.s - p.s) < 16 ? this.pud.at(k.s, k.x) : 0; this.rip.wake(k.id, q.x, q.z, pool > 0.2 ? pool * clamp(k.v / 24, 0.08, 0.42) : 0); } this.rip.update(r, dt, C.x, C.z, U.time.value); }
     const p = this.sim.player, at = K.place(p.s + 1.2, p.x, 0.036, V()), h = K.heading(p.s + 3), g = Math.atan(K.slope(p.s + 3)), n = V(-Math.sin(h) * Math.sin(g), Math.cos(g), Math.cos(h) * Math.sin(g)); WET.uWetN.value.copy(n); this.patter?.update(U.time.value, at, n, V(Math.sin(h), Math.sin(g), -Math.cos(h))); { const c = this.camera, d = this.sun.clone().transformDirection(c.matrixWorldInverse); this.fx.water.wDir.value.set(d.x, d.y); }
     if (!this.mirror) return; let near = this.look.wet > 0.5; for (let s = p.s - 5; s < p.s + 70 && !near; s += 2.5) for (let t = -7; t <= 7; t += 1.75) if (this.pud.at(s, t) > 0.3) { near = true; break; }
-    this.mirror.height = this.q.mirror; if (near) { const back = this.env.near(p.s, this.q.tier === 'lite' ? 110 : this.q.tier === 'standard' ? 170 : 330); this.mirror.render(r, this.scene, this.camera, at, n); back(); } WET.uRefOn.value = near && this.mirror.on.value ? 1 : 0;
+    this.mirror.height = this.q.mirror; if (near && this.turn++ % this.q.mirrorEvery === 0) { const back = this.env.near(p.s, this.q.tier === 'lite' ? 110 : this.q.tier === 'standard' ? 170 : 330); this.mirror.render(r, this.scene, this.camera, at, n); back(); } else if (!near) this.turn = 0; WET.uRefOn.value = near && this.mirror.on.value ? 1 : 0;
   }
+  /** counts frames between mirror redraws; a skipped frame reuses the last picture with its own projection, so it stays in place on the road */ private turn = 0;
   /** debug / screenshots */ jump(s: number) { this.sim.player.s = s; this.sim.sk.forEach((k, i) => { if (i) k.s = s + 5 + i * 5; }); this.cam(1, true); }
-  dispose() { this.mirror?.dispose(); this.rip?.dispose(); this.pud.tex.dispose(); this.sky?.dispose(); this.scene.environment = null; disposeScene(this.scene); }
+  dispose() { this.gone = true; this.mirror?.dispose(); this.rip?.dispose(); this.pud.tex.dispose(); this.sky?.dispose(); this.scene.environment = null; disposeScene(this.scene); }
 }
-export function disposeScene(s: T.Scene) { const seen = new Set<any>(); s.traverse((o: any) => { if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); } for (const m of [].concat(o.material ?? []) as any[]) if (!seen.has(m)) { seen.add(m); for (const v of Object.values(m)) if ((v as any)?.isTexture) (v as any).dispose(); m.dispose(); } if (o.isInstancedMesh) o.dispose(); if (o.shadow?.map) o.shadow.map.dispose(); }); s.clear(); }
+/** Frees everything a level put on the graphics chip. Shared textures (brushes, blobs) are dropped too: three uploads them again when they are next drawn. */
+export function disposeScene(s: T.Scene) {
+  const seen = new Set<unknown>(), drop = (x: any) => { if (x?.isTexture && !x.isRenderTargetTexture && !seen.has(x)) { seen.add(x); x.dispose(); } };
+  s.traverse((o: any) => {
+    if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); } if (o.skeleton && !seen.has(o.skeleton)) { seen.add(o.skeleton); o.skeleton.dispose(); }
+    for (const m of [].concat(o.material ?? []) as any[]) if (!seen.has(m)) { seen.add(m); Object.values(m).forEach(drop); for (const u of Object.values(m.uniforms ?? {}) as any[]) drop(u?.value); m.dispose(); }
+    if (o.isInstancedMesh) o.dispose(); if (o.shadow) o.shadow.dispose(); else if (o.isLight) o.dispose?.();
+  }); s.clear();
+}
 export { xf };

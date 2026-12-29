@@ -21,7 +21,8 @@ import { CarModel } from '../world/cars';
 import { CHARS, SkaterRig, restPose, type Pose } from '../skater/rig';
 import { DANCES, moveFor } from '../skater/dance';
 import type { Outfit } from '../skater/wardrobe';
-import { Batch, xf } from '../core/geo';
+import { xf } from '../core/geo';
+import { coinGeo, coinMat } from '../world/coin';
 import { RaceSim, type Ev, type SkInput, type Skater, type Tune } from './sim';
 import type { RoomClient } from './net';
 import { buildRace, onTrack, type RaceScene } from './scenery';
@@ -63,10 +64,8 @@ export class RaceMode implements Mode {
     for (let i = 0; i < 2; i++) m.sync(0.016); m.cam(1, true); return m;
   }
   private makeCoins() {
-    const b = new Batch(), prof = [[0, 0.018], [0.2, 0.018], [0.215, 0.034], [0.262, 0.034], [0.272, 0.02], [0.272, -0.02], [0.262, -0.034], [0.215, -0.034], [0.2, -0.018], [0, -0.018]].map(([x, y]) => new T.Vector2(x, -y));
-    b.add('c', new T.LatheGeometry(prof, 36).toNonIndexed()); const sh = new T.Shape(); for (let i = 0; i < 10; i++) { const an = (i / 10) * 6.2832 - Math.PI / 2, R = i % 2 ? 0.062 : 0.145; sh[i ? 'lineTo' : 'moveTo'](Math.cos(an) * R, Math.sin(an) * R); }
-    b.add('c', new T.ExtrudeGeometry(sh, { depth: 0.062, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.006, bevelSegments: 1 }).translate(0, 0, -0.031).rotateX(Math.PI / 2)); const g = b.merged().get('c')!; g.computeVertexNormals(); g.rotateX(Math.PI / 2);
-    this.coin = new T.InstancedMesh(g, new T.MeshStandardMaterial({ color: 0xffb52a, metalness: 1, roughness: 0.2, emissive: 0xff8a10, emissiveIntensity: 0.55, envMapIntensity: 1.9 }), 90); this.coin.castShadow = true; this.coin.frustumCulled = false; this.coin.instanceMatrix.setUsage(T.DynamicDrawUsage); this.scene.add(this.coin);
+    const g = coinGeo();
+    this.coin = new T.InstancedMesh(g, coinMat(), 90); this.coin.castShadow = true; this.coin.frustumCulled = false; this.coin.instanceMatrix.setUsage(T.DynamicDrawUsage); this.scene.add(this.coin);
   }
   /** Fresh race on the already-built world. Only the obstacles and traffic change; the scenery stays. */
   restart(difficulty = this.sim.difficulty) { this.phase = 'intro'; this.sim = this.fresh(difficulty); this.env.relay(this.sim.obs); this.hurt = this.shake = this.combo = this.dip = this.dipV = 0; this.move = -1; this.air.length = this.yv.length = 0; this.crew.forEach(() => this.yv.push(0)); this.poses.forEach((p) => Object.assign(p, restPose())); this.sync(0.016); this.cam(1, true); }

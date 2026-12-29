@@ -1,4 +1,4 @@
-export type GameMode = 'race' | 'park';
+export type GameMode = 'race' | 'park' | 'city';
 export interface Row { name: string; score: number; rider: string; time_ms: number | null; avatar?: string | null }
 const j = async (r: Response) => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error ?? `Request failed (${r.status})`); return b; };
 export const topScores = async (mode: GameMode): Promise<Row[]> => (await j(await fetch(`/api/scores?mode=${mode}`, { signal: AbortSignal.timeout(9000) }))).scores;

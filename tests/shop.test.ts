@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanAvatar, FACE_MAX } from '../shared/avatar';
-import { buy, coins, earn, fabricItem, has, parkCoins, unpaid } from '../src/shop';
+import { buy, coins, earn, fabricItem, has, parkCoins, spend, unpaid } from '../src/shop';
 import { CHARS, dressUp, outfits, PREMIUM, wear } from '../src/skater/wardrobe';
 import { CLOTHS, DECKS, FABRICS, HAIRS, packLook, PLAIN, readLook } from '../src/skater/wardrobe-items';
 import { parseScore } from '../worker/validate';
@@ -12,6 +12,7 @@ describe('looks', () => {
   it('each rider has every animated outfit, cut from a model of their own', () => { expect(PREMIUM).toHaveLength(CHARS.length * FABRICS.length); for (const p of PREMIUM) expect(p.model.startsWith(p.rider)).toBe(true); });
 });
 describe('coins', () => {
+  it('a revive takes its price, and nothing when there is too little', () => { const n = coins(); expect(spend(30)).toBe(true); expect(coins()).toBe(n - 30); expect(spend(n)).toBe(false); expect(spend(-5)).toBe(false); expect(coins()).toBe(n - 30); });
   it('buying takes the price once and unlocks for good', () => { earn(2000); const start = coins(), o = wear('kai', 'kai-inferno'), due = unpaid(o, PLAIN); expect(due.map((i) => i.price)).toEqual([900]); expect(buy(due)).toBe(true); expect(coins()).toBe(start - 900); expect(has(fabricItem('inferno'))).toBe(true); expect(unpaid(wear('mika', 'mika-inferno'), PLAIN)).toEqual([]); expect(buy(due)).toBe(true); expect(coins()).toBe(start - 900); });
   it('refuses when short, and charges a colour used twice once', () => { const x = { ...PLAIN, top: 7, pants: 7 }, due = unpaid(wear('kai'), x); expect(due).toHaveLength(1); expect(buy([{ key: 'z', name: 'z', price: 1e6 }])).toBe(false); expect(coins()).toBe(100); });
   it('damaged storage never breaks the shop', () => { store.set('ember.coins', 'NaN'); store.set('ember.own', '{oops'); expect(coins()).toBe(100); expect(has(fabricItem('tide'))).toBe(false); store.set('ember.coins', '-5'); expect(coins()).toBe(100); expect(parkCoins(-1)).toBe(0); expect(parkCoins(5e6)).toBe(200); });

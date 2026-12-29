@@ -53,6 +53,28 @@ export class Sound {
   whoosh() { this.hit(0.3, 1100, 0.45, 'bandpass', 0.5); }
   good() { [523, 659, 784].forEach((f, i) => this.tone(f, 0.22, 0.13, i * 0.07, 'triangle')); }
   toggle() { this.muted = !this.muted; localStorage.setItem('ember.mute', this.muted ? '1' : '0'); if (this.c) this.out.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.c.currentTime, 0.02); return this.muted; }
+  private clips = new Map<string, Promise<AudioBuffer | null>>(); private raw = new Map<string, Promise<ArrayBuffer | null>>();
+  /** Fetch spoken lines ahead of time; decoding waits until the player has allowed sound. */
+  speech(urls: string[]) { return Promise.all(urls.map((u) => { let p = this.raw.get(u); if (!p) this.raw.set(u, (p = fetch(u).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null))); return p; })); }
+  /** Speak a line. `horn` sends it through a police loudspeaker. The handle tells how loud it is right now, for moving lips. */
+  say(url: string, horn = false): { level(): number; stop(): void } {
+    const c = this.c; let src: AudioBufferSourceNode | undefined, an: AnalyserNode | undefined, off = false; const d = new Uint8Array(256); if (c) { let p = this.clips.get(url); if (!p) this.clips.set(url, (p = this.speech([url]).then(([b]) => (b ? c.decodeAudioData(b.slice(0)) : null)).catch(() => null)));
+      void p.then((b) => { if (!b || off) return; src = c.createBufferSource(); src.buffer = b; an = c.createAnalyser(); an.fftSize = 256; const g = c.createGain(); g.gain.value = horn ? 1.5 : 1.35; let n: AudioNode = src; if (horn) { const h = c.createBiquadFilter(), l = c.createBiquadFilter(), w = c.createWaveShaper(), e = c.createDelay(1), f = c.createGain(); h.type = 'highpass'; h.frequency.value = 600; l.type = 'lowpass'; l.frequency.value = 2600; const k = new Float32Array(256); for (let i = 0; i < 256; i++) k[i] = Math.tanh((i / 128 - 1) * 4) * 0.6; w.curve = k; n.connect(h).connect(l).connect(w); n = w; e.delayTime.value = 0.19; f.gain.value = 0.3; w.connect(e).connect(f).connect(g); } n.connect(an).connect(g).connect(this.out); src.start(); }); }
+    return { level: () => { if (!an) return 0; an.getByteTimeDomainData(d); let m = 0; for (const x of d) m = Math.max(m, Math.abs(x - 128)); return Math.min(1, m / 60); }, stop: () => { off = true; try { src?.stop(); } catch { /* not started */ } } };
+  }
+  private wail?: { g: GainNode; o: OscillatorNode; l: OscillatorNode };
+  /** Police siren, 0 silent to 1 right behind you. */
+  siren(k: number) {
+    const c = this.c; if (!c) return; if (!this.wail) { if (k <= 0) return; const o = c.createOscillator(), l = c.createOscillator(), m = c.createGain(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 900; l.frequency.value = 0.42; m.gain.value = 360; l.connect(m).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 0.8; g.gain.value = 0; o.connect(f).connect(g).connect(this.out); o.start(); l.start(); this.wail = { g, o, l }; } this.wail.g.gain.setTargetAtTime(k * k * 0.13, c.currentTime, 0.15);
+  }
+  thunder() { if (!this.c) return; this.hit(0.5, 1800, 0.9, 'lowpass'); setTimeout(() => { this.hit(3.4, 150, 3.2, 'lowpass', 0.4); this.hit(2.2, 420, 0.8, 'lowpass', 0.3); }, 350); }
+  private hum?: { g: GainNode; f: BiquadFilterNode }; private beatAt = 0; private step = 0;
+  /** The city's own noise and a quiet synth pulse under it. `music` 0 switches the pulse off. */
+  street(noise: number, music: number) {
+    const c = this.c; if (!c) return; this.hum ??= this.loop('lowpass', 210, 0.3); this.hum.g.gain.setTargetAtTime(noise * 0.16, c.currentTime, 0.4); if (music <= 0) { this.beatAt = 0; return; } const T = 60 / 104 / 4; if (this.beatAt < c.currentTime) { this.beatAt = c.currentTime + 0.05; }
+    while (this.beatAt < c.currentTime + 0.25) { const n = this.step++, at = this.beatAt - c.currentTime, bar = Math.floor(n / 16) % 8, root = [55, 55, 43.65, 43.65, 65.41, 65.41, 49, 49][bar]; if (n % 2 === 0) this.tone(root * (n % 8 === 6 ? 2 : 1), T * 1.7, 0.075 * music, at, 'sawtooth'); if (n % 8 === 0) this.tone(118, 0.16, 0.26 * music, at, 'sine', 42); if (bar % 2 && n % 3 === 0) this.tone(root * [8, 12, 9.52, 16][n % 4], 0.22, 0.022 * music, at, 'triangle'); this.beatAt += T; }
+  }
+  /** Stop everything that belongs to the city. */ hush() { this.siren(0); this.street(0, 0); }
   suspend() { void this.c?.suspend(); }
   resume() { void this.c?.resume(); }
 }

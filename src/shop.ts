@@ -23,6 +23,8 @@ export const fitItem = (o: Outfit): Item => { const id = readLook(o.id).id; retu
 export const fabricItem = (id: string): Item | null => { const f = FABRICS.find((x) => x.id === id); return f ? item(`fabric:${f.id}`, f.name, f.price) : null; };
 /** The parts of a look that still have to be paid for; a colour used twice is paid once. */
 export function unpaid(o: Outfit, x: Extras): Item[] { const l = [riderItem(o.rider), fitItem(o), hairItem(x.hair), clothItem(x.top), clothItem(x.pants), deckItem(x.deck)].filter((i) => !has(i)); return l.filter((i, n) => l.findIndex((j) => j.key === i.key) === n); }
+/** Pay for something used at once, such as a revive. */
+export function spend(n: number): boolean { const c = coins(); if (n < 0 || c < n) return false; localStorage.setItem(PURSE, String(c - n)); return true; }
 export const PLACE_COINS = [0, 60, 40, 25, 10];
 /** Stadium runs pay by score, with less for each extra point so one huge combo is not a jackpot. */
 export const parkCoins = (score: number) => Math.min(200, Math.floor(Math.sqrt(Math.max(0, score)) * 1.1));

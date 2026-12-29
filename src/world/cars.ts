@@ -7,7 +7,12 @@ import { toon } from '../core/toon';
 
 /** side silhouettes: [z, height] from tail (-1) to nose (+1), z normalised to half length, heights in metres */
 interface Spec { belt: [number, number][]; roof?: [number, number][]; clr: number; wheel: number; ax: [number, number]; box?: boolean }
-const S: Record<CarKind, Spec> = {
+/** `classic` is a long, square eighties saloon; the police drive the same one. They only appear in the city. */
+export type AnyCar = CarKind | 'classic' | 'police';
+const BOXY: Spec = { belt: [[-1, 0.72], [-0.985, 0.98], [-0.5, 1.02], [0.24, 1.0], [0.6, 0.97], [0.975, 0.9], [1, 0.62]], roof: [[-0.58, 1.0], [-0.42, 1.38], [-0.15, 1.44], [0.06, 1.42], [0.28, 0.98]], clr: 0.24, wheel: 0.34, ax: [-0.6, 0.62] };
+const DIMS: Record<AnyCar, [number, number, number]> = { ...CAR_DIMS, classic: [2.65, 0.98, 1.46], police: [2.65, 0.98, 1.46] };
+const S: Record<AnyCar, Spec> = {
+  classic: BOXY, police: BOXY,
   sedan: { belt: [[-1, 0.74], [-0.96, 0.92], [-0.6, 0.98], [0.3, 0.95], [0.62, 0.88], [0.93, 0.74], [1, 0.56]], roof: [[-0.7, 0.96], [-0.42, 1.38], [-0.18, 1.45], [0.06, 1.42], [0.44, 0.93]], clr: 0.2, wheel: 0.33, ax: [-0.6, 0.62] },
   hatch: { belt: [[-1, 0.72], [-0.97, 0.95], [-0.6, 1.0], [0.32, 0.96], [0.64, 0.88], [0.93, 0.74], [1, 0.55]], roof: [[-0.96, 0.98], [-0.8, 1.42], [-0.35, 1.5], [0.06, 1.45], [0.46, 0.94]], clr: 0.19, wheel: 0.32, ax: [-0.64, 0.64] },
   suv: { belt: [[-1, 0.78], [-0.98, 1.08], [-0.6, 1.14], [0.34, 1.1], [0.66, 1.04], [0.95, 0.92], [1, 0.62]], roof: [[-0.97, 1.1], [-0.88, 1.68], [-0.4, 1.78], [0.06, 1.72], [0.42, 1.08]], clr: 0.27, wheel: 0.38, ax: [-0.62, 0.62] },
@@ -18,11 +23,11 @@ const S: Record<CarKind, Spec> = {
 };
 const surface = (...a: Parameters<typeof raw>) => outward(raw(...a));
 const samp = (p: [number, number][], z: number) => { if (z <= p[0][0]) return p[0][1]; for (let i = 1; i < p.length; i++) if (z <= p[i][0]) { const k = (z - p[i - 1][0]) / (p[i][0] - p[i - 1][0]); return p[i - 1][1] + (p[i][1] - p[i - 1][1]) * (k * k * (3 - 2 * k) * 0.5 + k * 0.5); } return p[p.length - 1][1]; };
-const cache = new Map<CarKind, Map<string, T.BufferGeometry>>();
+const cache = new Map<AnyCar, Map<string, T.BufferGeometry>>();
 
-function build(kind: CarKind) {
-  const s = S[kind], [hl, hw, H] = CAR_DIMS[kind], b = new Batch(), nz = 44, sec = 22, r = s.wheel;
-  const width = (z: number) => hw * (s.box ? 1 - 0.03 * smooth(0.97, 1, Math.abs(z)) : 1 - 0.13 * Math.pow(Math.abs(z), 4) - 0.06 * smooth(0.9, 1, Math.abs(z)));
+function build(kind: AnyCar, lite = false) {
+  const s = S[kind], [hl, hw, H] = DIMS[kind], b = new Batch(), nz = lite ? 18 : 44, sec = lite ? 8 : 22, r = s.wheel;
+  const width = (z: number) => hw * (s === BOXY ? 1 - 0.05 * z ** 4 - 0.02 * smooth(0.9, 1, Math.abs(z)) : s.box ? 1 - 0.03 * smooth(0.97, 1, Math.abs(z)) : 1 - 0.13 * Math.pow(Math.abs(z), 4) - 0.06 * smooth(0.9, 1, Math.abs(z)));
   const sill = (z: number) => { let y = s.clr + 0.1 * smooth(0.86, 1, Math.abs(z)); for (const a of s.ax) { const d = (z - a) * hl, R = r + 0.075; if (Math.abs(d) < R) y = Math.max(y, r + Math.sqrt(R * R - d * d)); } return y; };
   // lower body: rounded section with tumblehome, wheel arches cut by raising the sill line
   b.add('paint', surface(sec, nz, (u, v, p) => {
@@ -33,8 +38,8 @@ function build(kind: CarKind) {
   // greenhouse: glass shell with a painted roof cap and pillars
   if (s.roof) {
     const z0 = s.roof[0][0], z1 = s.roof[s.roof.length - 1][0], cab = (u: number, z: number, o: number, p: T.Vector3) => { const top = samp(s.roof!, z), bot = samp(s.belt, z) - 0.06, a = Math.PI * u, x = -Math.cos(a), up = Math.pow(Math.sin(a), s.box ? 0.22 : 0.5), sd = Math.pow(Math.abs(x), 0.38) * Math.sign(x), h = Math.max(0, top - bot) * up; p.set(-sd * (width(z) * 0.965 - h * (s.box ? 0.03 : 0.22) + o), bot + h + o, z * hl); };
-    b.add('glass', surface(18, 26, (u, v, p) => cab(u, z0 + (z1 - z0) * v, 0, p)));
-    const pr = s.roof[1][0], pf = s.roof[s.roof.length - 2][0]; b.add('paint', surface(12, 10, (u, v, p) => cab(0.235 + 0.53 * u, pr + (pf - pr) * v, 0.012, p)));
+    b.add('glass', surface(lite ? 8 : 18, lite ? 9 : 26, (u, v, p) => cab(u, z0 + (z1 - z0) * v, 0, p)));
+    const pr = s.roof[1][0], pf = s.roof[s.roof.length - 2][0]; b.add('paint', surface(lite ? 5 : 12, lite ? 4 : 10, (u, v, p) => cab(0.235 + 0.53 * u, pr + (pf - pr) * v, 0.012, p)));
     const pil = (z: number, w: number) => { for (const k of [0, 1]) b.add('paint', surface(4, 1, (u, v, p) => cab(k ? 0.77 + 0.2 * u : 0.03 + 0.2 * u, z + (v - 0.5) * w, 0.013, p))); };
     const n = s.box ? 7 : 3; for (let i = 0; i < n; i++) pil(pr + 0.02 + ((pf - pr - 0.04) * i) / (n - 1), (s.box ? 0.12 : 0.075) / hl);
     if (kind === 'van') b.add('paint', surface(14, 8, (u, v, p) => cab(0.02 + 0.96 * u, -0.96 + 0.98 * v, 0.016, p)));
@@ -52,7 +57,8 @@ function build(kind: CarKind) {
     b.box(x > 0 ? 'blinkL' : 'blinkR', 0.1, 0.09, 0.09, { m: xf(x * hw * 0.93, ny + (s.box ? -0.25 : 0.02), hl - 0.04) }); b.box(x > 0 ? 'blinkL' : 'blinkR', 0.09, 0.1, 0.07, { m: xf(x * hw * 0.93, samp(s.belt, -1) + 0.03, -hl + 0.02) });
   }
   const out = b.merged();
-  const w = new Batch(); w.add('tyre', new T.TorusGeometry(r - 0.075, 0.085, 10, 26).rotateY(Math.PI / 2).scale(1.35, 1, 1)); w.add('tyre', new T.CylinderGeometry(r - 0.05, r - 0.05, 0.2, 24).rotateZ(Math.PI / 2));
+  const w = new Batch(); if (lite) { w.cyl('tyre', r, r, 0.22, 14, { m: xf(0, 0, 0, 0, 0, Math.PI / 2) }); w.cyl('chrome', r * 0.62, r * 0.62, 0.235, 10, { m: xf(0, 0, 0, 0, 0, Math.PI / 2) }); for (const [k, g] of w.merged()) out.set('w_' + k, g); return out; }
+  w.add('tyre', new T.TorusGeometry(r - 0.075, 0.085, 10, 26).rotateY(Math.PI / 2).scale(1.35, 1, 1)); w.add('tyre', new T.CylinderGeometry(r - 0.05, r - 0.05, 0.2, 24).rotateZ(Math.PI / 2));
   w.add('chrome', new T.CylinderGeometry(r * 0.64, r * 0.64, 0.215, 24, 1, true).rotateZ(Math.PI / 2)); for (let i = 0; i < 5; i++) for (const x of [-1, 1]) w.box('chrome', 0.02, r * 1.2, 0.055, { m: xf(x * 0.105, 0, 0, 0, (i * Math.PI) / 5) }); w.cyl('chrome', 0.05, 0.05, 0.23, 10, { m: xf(0, 0, 0, 0, 0, Math.PI / 2) });
   for (const [k, g] of w.merged()) out.set('w_' + k, g); return out;
 }
@@ -93,5 +99,15 @@ export class CarModel {
     for (const w of this.wheels) w.rotation.x += (v * dt) / this.r; const on = Math.sin(t * 11) > 0; if (this.lamps) { this.tail.visible = brake; this.bl.visible = blink < 0 && on; this.br.visible = blink > 0 && on; } else { this.tail.material = brake ? tailOn : tailOff; this.bl.material = blink < 0 && on ? bOn : bOff; this.br.material = blink > 0 && on ? bOn : bOff; }
     this.nod += ((brake ? 0.018 : 0) - this.nod) * Math.min(1, dt * 6); this.body.rotation.x = this.nod;
   }
+}
+/** A whole car as two meshes for instancing: the body with everything on it, and one axle. `aM` holds roughness, metalness, paint mask and lamp (1 head, 2 tail, 3 beacon). */
+export function carKit(kind: AnyCar, lite = false): { body: T.BufferGeometry; axle: T.BufferGeometry; wheel: number; ax: [number, number]; dims: [number, number, number] } {
+  let geo = lite ? build(kind, true) : cache.get(kind); if (!geo) cache.set(kind, (geo = build(kind))); const b = new Batch(), w = new Batch(), [hl, hw] = DIMS[kind], M: [number, number, number, number][] = [], look: Record<string, [number, number, number, number]> = { paint: [0.24, 0.35, 1, 0], glass: [0.04, 0.75, 0, 0], dark: [0.7, 0.1, 0, 0], chrome: [0.18, 1, 0, 0], plate: [0.6, 0, 0, 0], head: [0.1, 0.4, 0, 1], tail: [0.2, 0.2, 0, 2], signlit: [0.5, 0, 0, 4], blinkL: [0.3, 0, 0, 0], blinkR: [0.3, 0, 0, 0], beacon: [0.2, 0, 0, 3], white: [0.24, 0.3, 0, 0] };
+  const add = (k: string, g: T.BufferGeometry, m?: T.Matrix4, color?: number) => { b.add('b', g, { m, color: color ?? (k === 'paint' ? 0xffffff : k === 'glass' ? 0x1a232c : FLAT[k] ?? 0x333333) }); for (let i = 0; i < g.attributes.position.count; i++) M.push(look[k]); };
+  for (const [k, g] of geo) if (k.startsWith('w_')) { for (const x of [-1, 1]) w.add('w', g, { m: xf(x * (hw - 0.17), 0, 0), color: k === 'w_chrome' ? 0x8b9199 : 0x17171b }); } else add(k, g);
+  if (!lite) for (const x of [-1, 1]) w.add('w', new T.CylinderGeometry(S[kind].wheel * 0.66, S[kind].wheel * 0.66, 0.19, 20).rotateZ(Math.PI / 2), { m: xf(x * (hw - 0.17), 0, 0), color: 0x565c64 });
+  if (kind === 'classic' || kind === 'police') { for (const e of [-1, 1]) { add('chrome', new T.BoxGeometry(hw * 1.6, 0.1, 0.1), xf(0, 0.46, e * (hl + 0.1))); add('chrome', new T.BoxGeometry(hw * 1.5, 0.03, 0.04), xf(0, 0.88, e * (hl + 0.03))); } for (let i = 0; i < 9; i++) add('chrome', new T.BoxGeometry(0.02, 0.2, 0.03), xf(-0.4 + i * 0.1, 0.74, hl + 0.05)); for (const x of [-1, 1]) add('chrome', new T.BoxGeometry(0.02, 0.05, hl * 1.0), xf(x * (hw - 0.006), 0.62, 0)); }
+  if (kind === 'police') { for (const x of [-1, 1]) { add('white', new T.BoxGeometry(0.012, 0.4, 1.95), xf(x * (hw + 0.004), 0.74, -0.12), 0xf2f3f5); add('dark', new T.BoxGeometry(0.012, 0.11, 0.86), xf(x * (hw + 0.013), 0.79, -0.12), 0x1c2c56); add('beacon', new T.BoxGeometry(0.5, 0.13, 0.26), xf(x * 0.32, 1.53, -0.3), x > 0 ? 0xff1a22 : 0x1a4cff); add('beacon', new T.BoxGeometry(0.16, 0.08, 0.04), xf(x * 0.3, 0.72, hl + 0.09), x > 0 ? 0xff1a22 : 0x1a4cff); } add('dark', new T.BoxGeometry(1.24, 0.06, 0.32), xf(0, 1.45, -0.3)); add('dark', new T.BoxGeometry(1.1, 0.5, 0.06), xf(0, 0.52, hl + 0.17)); }
+  const body = b.merged().get('b')!, a = new Float32Array(M.length * 4); M.forEach((m, i) => a.set(m, i * 4)); body.setAttribute('aM', new T.BufferAttribute(a, 4)); return { body, axle: w.merged().get('w')!, wheel: S[kind].wheel, ax: S[kind].ax, dims: DIMS[kind] };
 }
 export { clamp };

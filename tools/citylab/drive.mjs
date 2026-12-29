@@ -1,0 +1,3 @@
+// Runs a lab page in a headless browser and saves what it returns. node tools/citylab/drive.mjs <page> <expression> <out.json>
+import { chromium } from 'playwright-core'; import fs from 'node:fs'; const [, , page, expr, out] = process.argv, b = await chromium.launch({ channel: 'msedge', headless: true }), p = await b.newPage(); p.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(m.type(), m.text().slice(0, 300))); p.on('pageerror', (e) => console.log('ERR', e.message));
+await p.goto(`http://127.0.0.1:5199/${page}`); await p.waitForFunction('window.ok', null, { timeout: 40000 }); const r = await p.evaluate(expr); fs.writeFileSync(out, r); await b.close(); console.log('saved', out, r.length);

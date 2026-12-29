@@ -3,7 +3,8 @@ import type { Outfit } from '../skater/wardrobe';
 import { isTouch } from './quality';
 /** Fetches what the player will need later (other weather, roads, riders, stadiums) while they are in the menu or racing, one small file at a time, and keeps it on the device. tools/pwa.ts writes the list; public files are served from the cache by /sw.js. */
 type File = [path: string, bytes: number, hash: string];
-interface Now { road: RoadId; season: SeasonId; rider: Outfit }
+interface Now { road: RoadId; season: SeasonId; rider: Outfit; /** the open city can be played */ city?: boolean }
+const cityArt = (p: string) => /^\/assets\/(city\/|char\/street-)/.test(p);
 export const STORE = 'ember-art', keyOf = ([p, , h]: File) => (p.startsWith('/js/') ? p : `${p}?v=${h}`);
 /** 0 is wanted soonest. 0 to 2 are the essentials, all that a metered connection gets. */
 export function rank(p: string, n: Now): number {
@@ -30,7 +31,7 @@ class Pack {
   private async run() {
     if (this.live || !this.list.length || !this.on || !this.now) return; const p = plan((navigator as any).connection, isTouch()); if (!p) { this.state = 'Waiting for a better connection.'; this.show(); return; }
     const n = this.now, est = await navigator.storage?.estimate?.().catch(() => undefined), room = est?.quota ? (est.quota - (est.usage ?? 0)) / 3 : 6e7; let left = Math.min(p.most, room);
-    const todo = this.list.map((f) => ({ f, r: rank(f[0], n) })).filter((x) => x.r <= p.rank).sort((a, b) => a.r - b.r || a.f[1] - b.f[1]).map((x) => x.f).filter((f) => (left -= f[1]) >= 0 && !this.have.has(keyOf(f))); if (!todo.length) { this.state = ''; this.show(); return; }
+    const todo = this.list.filter((f) => n.city || !cityArt(f[0])).map((f) => ({ f, r: rank(f[0], n) })).filter((x) => x.r <= p.rank).sort((a, b) => a.r - b.r || a.f[1] - b.f[1]).map((x) => x.f).filter((f) => (left -= f[1]) >= 0 && !this.have.has(keyOf(f))); if (!todo.length) { this.state = ''; this.show(); return; }
     this.live = true; this.state = 'Downloading.'; const store = await caches.open(STORE); let bad = 0;
     const lane = async (i: number) => { while (todo.length && this.on && bad < 4) {
       if (document.hidden || this.online || (this.racing && i > 0)) { await wait(1500); continue; } const f = todo.shift()!, k = keyOf(f);

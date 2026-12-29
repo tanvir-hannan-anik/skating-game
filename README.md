@@ -30,6 +30,14 @@ Standard, High and Ultra are fixed presets in `src/core/quality.ts`; phones and 
 
 Riders carry their own light and are shown in fixed on-screen colours: `src/core/display.ts` inverts exposure, tone mapping and the season's grade into a small lookup table, so a face looks the same at every level, in every weather and stadium. Levels change resolution, shadows and scenery, never the rider.
 
+## Neon Run (open city)
+
+`src/city`, off until the admin switches on "Neon Run, the open city" in the settings (`Settings.city`). `grid.ts` makes every block from its coordinates alone, so the city has no end and needs no storage. `sim.ts` is the ride, traffic, signals, crashes and the two revives (`REVIVES`, 30 and 60 coins; the third crash ends the run). `cycle.ts` is the clock and the weather: one looping list of keyframes, everything blended. `air.ts` turns it into sky, sun, fog and wetness and holds `CITY`/`lit()`, which computes street lamps, shop glow, lightning and police lights inside every material from the street grid instead of using real lights. `kit.ts` has the shapes and shaders, `town.ts` refills a fixed set of instanced meshes around the camera. `people.ts` has the crew and their poses, `film.ts` the opening and the arrest. A run gives the player a random member of the crew. To try it without the admin switch: `/dev.html?m=city&t=standard&h=165` (`h` is the second in the weather loop).
+
+`tools/citylab` makes its art: `people.html` packs Microsoft Rocketbox avatars (FBX and PNG copies of the colour textures go in `.asset-cache/people`), `art.html` paints graffiti, screens and signs, `voices.mjs` renders `lines.json` with Kokoro. `drive.mjs` runs a lab page without a window; `save-art.mjs` and `charlab/save.mjs` write the results. If a line is re-recorded, update its length in `film.ts`.
+
+`src/ui/photo.ts` is the photo at the end of every mode. Phones get their share sheet; computers copy or save the picture, because websites cannot post a picture to Facebook or Instagram for someone.
+
 ## Roads
 
 `src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route; all have the same length and drop, so scores compare. Bridge hill is built by `scenery.ts`. Sky coast (`coast.ts`), Red valley (`mesa.ts`, Monument Valley) and Riyadh highway (`riyadh.ts`, dunes then the city) are cel-shaded and share one workshop, `cel.ts`: vertex colours, no ground textures, few draw calls, light enough for weak phones. Their skies are painted by `tools/skypaint/paint.py`, their light is in `weather.ts`. To add a road: an id in `ROAD_IDS`, a heading, height and terrain in `track.ts`, looks in `ROAD_LOOKS`, a builder in `BUILD` (`mode.ts`), and `road-<id>.webp`. Online the host picks the road in the lobby. Cones tip over when hit (`tumble.ts`) and barely slow the rider.
@@ -86,4 +94,4 @@ Run `npm run assets` once to fetch the source avatars, then `npm run dev` and op
 
 Secrets live in `.env` (database owner) and `.dev.vars` (limited `skate_app` and `skate_admin` roles). Both are git-ignored.
 
-Art: textures from Poly Haven (CC0). Riders start from VRoid sample avatars released under CC0; their outfits, colours and shoes are made in `tools/charlab`. Everything else is generated in code.
+Art: city people start from Microsoft Rocketbox (MIT, see `public/licences.txt`), voices are made with Kokoro (Apache-2.0). Textures from Poly Haven (CC0). Riders start from VRoid sample avatars released under CC0; their outfits, colours and shoes are made in `tools/charlab`. Everything else is generated in code.

@@ -1,0 +1,1 @@
+import fs from 'node:fs'; const o = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')); fs.mkdirSync('public/assets/city', { recursive: true }); for (const [k, v] of Object.entries(o)) { const b = Buffer.from(v, 'base64'); fs.writeFileSync(`public/assets/city/${k}.webp`, b); console.log(k, b.length); }

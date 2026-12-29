@@ -36,6 +36,8 @@ Riders carry their own light and are shown in fixed on-screen colours: `src/core
 
 `tools/citylab` makes its art: `people.html` packs Microsoft Rocketbox avatars (FBX and PNG copies of the colour textures go in `.asset-cache/people`), `art.html` paints graffiti, screens and signs, `voices.mjs` renders `lines.json` with Kokoro. `drive.mjs` runs a lab page without a window; `save-art.mjs` and `charlab/save.mjs` write the results. If a line is re-recorded, update its length in `film.ts`.
 
+The city aims for realism: `surface.ts` loads twelve scanned surfaces (Poly Haven) into two texture arrays, 1024 px on High and Ultra, 512 px below; `kit.ts` maps them in world space, cuts windows and shopfronts into the wall in the shader, and mirrors the sky photograph and the opposite houses in glass and car paint (`around` in `air.ts`). `skyVis` and `cBounce` stand in for sky occlusion and bounced sunlight. Eight sky photographs are cross-faded by `cycle.ts`. Below High, `setSimple` swaps the physical light model for Lambert on everything but cars and people. `src/world/autos.ts` lofts the cars and draws their glass, seams, lamps and trim into mask sheets. People have normal and gloss maps (`char/street-*_n.webp`) and play motion capture on foot (`skater/clips.ts`). `town.ts` skips street-level things behind buildings (`blocked`). Sources: `tools/citylab/surfaces.py`, `leaves.py`, `props.html` (furniture and clips), `people.html`, `art.html`.
+
 `src/ui/photo.ts` is the photo at the end of every mode. Phones get their share sheet; computers copy or save the picture, because websites cannot post a picture to Facebook or Instagram for someone.
 
 ## Roads

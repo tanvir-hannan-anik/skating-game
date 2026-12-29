@@ -4,7 +4,7 @@ import { E, KERB, P, R, cell, floorAt, isMetro, laneOf, near, type Solid } from 
 export interface Steer { steer: number; push: boolean; brake: boolean; jump: boolean; slide: boolean; flip: boolean; shuv: boolean; grab: boolean }
 export const IDLE: Steer = { steer: 0, push: false, brake: false, jump: false, slide: false, flip: false, shuv: false, grab: false };
 export type CityEv = { t: 'jump' | 'push' | 'kerb' | 'scrape' | 'grind' | 'horn' | 'cone' | 'lost' } | { t: 'land'; k: number } | { t: 'crash'; by: 'car' | 'wall' | 'post' } | { t: 'trick'; name: string; pts: number } | { t: 'near'; pts: number } | { t: 'coin'; x: number; z: number; h: number };
-export interface Rider { x: number; y: number; z: number; yaw: number; v: number; vy: number; steer: number; state: 'ride' | 'air' | 'grind' | 'down'; airT: number; downT: number; landT: number; landK: number; pushT: number; flipT: number; shuvT: number; grab: boolean; slide: number; wob: number; crouch: number; /** seconds nothing can hurt */ safe: number }
+export interface Rider { x: number; y: number; z: number; yaw: number; v: number; vy: number; steer: number; state: 'ride' | 'air' | 'grind' | 'down'; airT: number; downT: number; landT: number; landK: number; /** how far the board is tipped into the turn, -1..1; it lags behind the feet */ lean: number; /** seconds until a crouched jump leaves the ground */ load: number; pushT: number; flipT: number; shuvT: number; grab: boolean; slide: number; wob: number; crouch: number; /** seconds nothing can hurt */ safe: number }
 export type CarType = 'sedan' | 'hatch' | 'suv' | 'van' | 'pickup' | 'taxi' | 'bus' | 'classic' | 'police';
 export const CARS: Record<CarType, [number, number, number]> = { sedan: [2.3, 0.92, 1.45], hatch: [2.0, 0.89, 1.5], suv: [2.35, 0.98, 1.78], van: [2.6, 1.0, 2.15], pickup: [2.7, 0.99, 1.85], taxi: [2.3, 0.92, 1.6], bus: [5.2, 1.26, 3.05], classic: [2.65, 0.98, 1.46], police: [2.65, 0.98, 1.46] };
 export interface Car { kind: CarType; axis: 'x' | 'z'; line: number; s: number; dir: 1 | -1; v: number; top: number; color: number; brake: boolean; passed: boolean; honked: boolean }
@@ -13,11 +13,14 @@ const CYCLE = 30;
 /** 'go', 'slow' or 'stop' for traffic along an axis. */
 export const signal = (time: number, axis: 'x' | 'z'): 'go' | 'slow' | 'stop' => { const t = (((time + (axis === 'x' ? CYCLE / 2 : 0)) % CYCLE) + CYCLE) % CYCLE; return t < 11.5 ? 'go' : t < 13.8 ? 'slow' : 'stop'; };
 export const REVIVES = [30, 60] as const;
-export const G = 10.5, JUMP = 4.6, REACH = 230;
+/** Real gravity; a clean ollie clears about ninety centimetres. */
+export const G = 9.81, JUMP = 4.25, REACH = 230;
+/** what one push adds at walking pace, and what bearings, rough tarmac and air take away */
+const PUSH = 3.5, ROLL = 0.22, AIR = 0.0042;
 const RAD = 0.34;
 
 export class CitySim {
-  p: Rider = { x: 4.1, y: 0, z: 62, yaw: Math.PI, v: 0, vy: 0, steer: 0, state: 'ride', airT: 0, downT: 0, landT: 9, landK: 0, pushT: -1, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, crouch: 0.1, safe: 0 };
+  p: Rider = { x: 4.1, y: 0, z: 62, yaw: Math.PI, v: 0, vy: 0, steer: 0, state: 'ride', airT: 0, downT: 0, landT: 9, landK: 0, lean: 0, load: -1, pushT: -1, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, crouch: 0.1, safe: 0 };
   time = 0; dist = 0; style = 0; coins = 0; near = 0; revived = 0; cars: Car[] = []; ev: CityEv[] = []; got = new Set<string>(); fallen = new Set<string>(); /** where the player has been, for whoever follows */ trail: [number, number][] = []; /** police still on the player's tail, seconds */ heat = 0; live = false;
   private r: () => number; private rail?: { x0: number; z0: number; x1: number; z1: number; y: number; s: number }; private moves: string[] = [];
   constructor(seed = 1, private traffic = 22) { this.r = rng(seed); for (let i = 0; i < traffic; i++) this.cars.push(this.spawn(true)); }
@@ -42,9 +45,9 @@ export class CitySim {
   revive() {
     const p = this.p; if (p.state !== 'down' || this.revived >= REVIVES.length) return false; this.revived++;
     Object.assign(p, this.spot());
-    Object.assign(p, { y: 0, vy: 0, v: 3, state: 'ride', downT: 0, airT: 0, landT: 9, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, steer: 0, safe: 3.2 }); this.rail = undefined; this.trail.length = 0; return true;
+    Object.assign(p, { y: 0, vy: 0, v: 3, state: 'ride', downT: 0, airT: 0, landT: 9, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, steer: 0, lean: 0, load: -1, safe: 3.2 }); this.rail = undefined; this.trail.length = 0; return true;
   }
-  private down(by: 'car' | 'wall' | 'post') { const p = this.p; if (p.safe > 0 || p.state === 'down') return; p.state = 'down'; p.downT = 0; p.flipT = p.shuvT = p.pushT = -1; p.grab = false; this.rail = undefined; this.ev.push({ t: 'crash', by }); }
+  private down(by: 'car' | 'wall' | 'post') { const p = this.p; if (p.safe > 0 || p.state === 'down') return; p.state = 'down'; p.downT = 0; p.flipT = p.shuvT = p.pushT = p.load = -1; p.grab = false; this.rail = undefined; this.ev.push({ t: 'crash', by }); }
 
   step(dt: number, i: Steer) {
     this.ev.length = 0; this.time += dt; this.drive(dt); const p = this.p; p.landT += dt; p.safe = Math.max(0, p.safe - dt); p.wob = Math.max(0, p.wob - dt * 1.3);
@@ -52,13 +55,17 @@ export class CitySim {
     if (this.live) this.heat = Math.max(0, this.heat - dt); if (this.live && this.heat > 0 && this.heat - dt <= 0) this.ev.push({ t: 'lost' });
     p.steer = damp(p.steer, i.steer, 9, dt); const ground = p.state === 'ride';
     if (ground) {
-      const top = i.push ? 12.6 : 9; if (i.brake) p.v = Math.max(0, p.v - 9.5 * dt); else if (p.v < top) p.v = Math.min(top, p.v + (i.push || p.v < 5 ? 5.2 : 2) * dt * (1.15 - p.v / 14)); else p.v = Math.max(top, p.v - 1.2 * dt);
-      p.slide = i.slide && Math.abs(p.steer) > 0.15 && p.v > 4 ? Math.sign(p.steer) : 0; if (p.slide) p.v = Math.max(4, p.v - 5.5 * dt);
-      p.yaw -= p.steer * (2.5 - 1.25 * smooth(3, 12.5, p.v)) * (p.slide ? 1.95 : 1) * dt; p.crouch = damp(p.crouch, p.slide ? 0.62 : p.v > 11 ? 0.5 : 0.18 + Math.abs(p.steer) * 0.2, 6, dt);
-      if (p.pushT >= 0) { p.pushT += dt / 0.72; if (p.pushT >= 1) p.pushT = -1; } else if (i.push && p.v < 11.2 && !p.slide) { p.pushT = 0; this.ev.push({ t: 'push' }); }
-      if (i.jump) { p.state = 'air'; p.vy = Math.max(p.vy, 0) + JUMP; p.airT = 0; p.pushT = -1; p.slide = 0; this.moves.length = 0; this.ev.push({ t: 'jump' }); }
+      // The board only gains speed while a foot is driving it; between pushes it rolls and slowly loses pace. A foot brake scrubs off about half a g.
+      const fast = clamp(p.v / 12.6), drag = ROLL + AIR * p.v * p.v; p.v = Math.max(0, p.v - (i.brake ? 6.2 + p.v * 0.25 : drag) * dt); if (p.pushT >= 0.27 && p.pushT < 0.62 && !i.brake) p.v = Math.min(12.8, p.v + (PUSH * (1.12 - fast * 0.72) * dt) / (0.35 * 0.72));
+      p.slide = i.slide && Math.abs(p.steer) > 0.15 && p.v > 4 ? Math.sign(p.steer) : 0; if (p.slide) p.v = Math.max(3.5, p.v - (3.6 + 2.6 * Math.abs(p.steer)) * dt);
+      // Turning comes from leaning on the trucks: the lean builds up, and grip limits how hard a fast board can turn.
+      p.lean = damp(p.lean, p.steer, p.slide ? 14 : 8.5, dt); const grip = p.slide ? 15 : 11.5, rate = Math.min(2.7, (grip * 0.92) / Math.max(p.v, 1.5)); p.yaw -= p.lean * rate * (p.slide ? 1.35 : 1) * dt; p.v = Math.max(0, p.v - Math.abs(p.lean) * p.v * 0.045 * dt);
+      p.crouch = damp(p.crouch, p.load >= 0 ? 0.78 : p.slide ? 0.62 : p.v > 11 ? 0.44 : 0.16 + Math.abs(p.lean) * 0.24, p.load >= 0 ? 26 : 6, dt);
+      if (p.pushT >= 0) { p.pushT += dt / 0.72; if (p.pushT >= 1 || i.brake) p.pushT = -1; } else if (!i.brake && p.load < 0 && !p.slide && Math.abs(p.lean) < 0.8 && p.landT > 0.25 && p.v < (i.push ? 11.6 : 7.4)) { p.pushT = 0; this.ev.push({ t: 'push' }); }
+      if (i.jump && p.load < 0) { p.load = 0.055; p.pushT = -1; } // the knees bend before the pop
+      if (p.load >= 0 && (p.load -= dt) <= 0) { p.load = -1; p.state = 'air'; p.vy = Math.max(p.vy, 0) + JUMP; p.airT = 0; p.pushT = -1; p.slide = 0; p.v *= 0.985; this.moves.length = 0; this.ev.push({ t: 'jump' }); }
     } else if (p.state === 'air') {
-      p.airT += dt; p.yaw -= p.steer * 1.1 * dt; if (i.flip && p.flipT < 0) p.flipT = 0; if (i.shuv && p.shuvT < 0) p.shuvT = 0; if (i.grab && !p.grab) this.moves.push('Grab'); p.grab = i.grab && p.flipT < 0 && p.shuvT < 0;
+      p.airT += dt; p.v = Math.max(0, p.v - AIR * p.v * p.v * dt); p.lean = damp(p.lean, p.steer * 0.35, 5, dt); p.yaw -= p.steer * 0.75 * dt; if (i.flip && p.flipT < 0) p.flipT = 0; if (i.shuv && p.shuvT < 0) p.shuvT = 0; if (i.grab && !p.grab) this.moves.push('Grab'); p.grab = i.grab && p.flipT < 0 && p.shuvT < 0;
     }
     for (const [k, n] of [['flipT', 'Kickflip'], ['shuvT', 'Shuvit']] as const) if (p[k] >= 0) { p[k] += dt / 0.46; if (p[k] >= 1) { p[k] = -1; this.moves.push(n); } }
     if (p.state === 'grind') this.slideOn(dt, i); else { if (p.state === 'air') { p.vy -= G * dt; p.y += p.vy * dt; } this.move(dt); this.hit(); if ((p.state as string) !== 'down') this.stand(dt); }
@@ -75,7 +82,7 @@ export class CitySim {
     }
     if (p.vy < 0 && this.catchRail()) return;
     if (p.y <= h && p.vy <= 0) {
-      const k = clamp((-p.vy - 1.5) / 6, 0.1, 1); p.y = h; p.vy = 0; p.state = 'ride'; p.landT = 0; p.landK = k; p.grab = false; this.ev.push({ t: 'land', k });
+      const k = clamp((-p.vy - 1.5) / 6, 0.1, 1); p.y = h; p.vy = 0; p.state = 'ride'; p.landT = 0; p.landK = k; p.v *= 1 - 0.07 * k - 0.04 * Math.abs(p.steer); p.wob = Math.max(p.wob, k > 0.62 ? (k - 0.62) * 1.6 : 0); p.grab = false; this.ev.push({ t: 'land', k });
       if ((p.flipT >= 0 && p.flipT < 0.7) || (p.shuvT >= 0 && p.shuvT < 0.7)) { p.wob = 1; p.v *= 0.8; this.moves.length = 0; } else { if (p.flipT >= 0) this.moves.push('Kickflip'); if (p.shuvT >= 0) this.moves.push('Shuvit'); if (p.airT > 1) this.moves.push('Big air'); if (this.moves.length) { const pts = this.moves.length * 150 * this.moves.length; this.style += pts; this.ev.push({ t: 'trick', name: this.moves.join(' + '), pts }); } } p.flipT = p.shuvT = -1; this.moves.length = 0;
     }
   }
@@ -84,7 +91,7 @@ export class CitySim {
     if (!best) return false; this.rail = best; p.state = 'grind'; p.vy = 0; p.y = best.y; p.landT = 0; p.landK = 0.3; if (p.flipT >= 0) this.moves.push('Kickflip'); p.flipT = p.shuvT = -1; p.grab = false; this.moves.push('Grind'); this.ev.push({ t: 'grind' }); return true;
   }
   private slideOn(dt: number, i: Steer) {
-    const p = this.p, q = this.rail!, along = q.x0 !== q.x1, yaw = along ? (q.s * Math.PI) / 2 : q.s > 0 ? 0 : Math.PI; p.yaw = yaw; p.v = Math.max(3, p.v - 0.8 * dt); this.move(dt); if (along) p.z = damp(p.z, q.z0, 18, dt); else p.x = damp(p.x, q.x0, 18, dt); this.style += 160 * dt;
+    const p = this.p, q = this.rail!, along = q.x0 !== q.x1, yaw = along ? (q.s * Math.PI) / 2 : q.s > 0 ? 0 : Math.PI; p.yaw = yaw; p.v = Math.max(2.5, p.v - 1.5 * dt); this.move(dt); if (along) p.z = damp(p.z, q.z0, 18, dt); else p.x = damp(p.x, q.x0, 18, dt); this.style += 160 * dt;
     const a = along ? p.x : p.z, off = a < (along ? q.x0 : q.z0) || a > (along ? q.x1 : q.z1); if (i.jump || off) { p.state = 'air'; p.airT = 0; p.vy = i.jump ? JUMP * 0.85 : 0.6; if (i.jump) this.ev.push({ t: 'jump' }); this.rail = undefined; }
   }
   /** Push out of a box. A shallow angle scrapes along it, a square hit is a crash. */

@@ -3,19 +3,23 @@ import { SkaterRig, restPose, type Free, type Pose } from '../skater/rig';
 import type { Assets } from '../core/assets';
 import { clamp, lerp, smooth } from '../core/noise';
 import { lit } from './air';
+import { BUMP_GLSL } from './surface';
 /** The crew. Whoever plays gets one of these at random. */
 export const CREW = ['cass', 'dre', 'jo', 'milo', 'ty', 'remi', 'koko'] as const;
 export type Who = (typeof CREW)[number] | 'cop' | 'cop2';
 export const NAMES: Record<Who, string> = { cass: 'Cass', dre: 'Dre', jo: 'Jo', milo: 'Milo', ty: 'Ty', remi: 'Remi', koko: 'Koko', cop: 'Police', cop2: 'Police' };
 const DECK: Record<Who, number> = { cass: 1, dre: 4, jo: 6, milo: 3, ty: 5, remi: 7, koko: 2, cop: 1, cop2: 1 };
-/** Real light with a hand-painted finish: brushed colour, a warm lit side, a cool shaded side and a thin rim of sky. */
-const paint = (map: T.Texture) => lit(new T.MeshStandardMaterial({ map, roughness: 0.82, alphaTest: 0.5, side: T.DoubleSide, envMapIntensity: 0.9 }), 'person', {
-  vhead: 'attribute vec4 aFx; varying float vPart; varying vec2 vPU;', vert: 'vPart=aFx.x*4.25; vPU=uv;', head: 'varying float vPart; varying vec2 vPU;', pre: 'float br=cN(vPU*vec2(260.,70.))*.6+cN(vPU*90.)*.4; diffuseColor.rgb*=.93+.15*br; diffuseColor.rgb=mix(vec3(dot(diffuseColor.rgb,vec3(.3,.59,.11))),diffuseColor.rgb,1.12);', rough: 'roughnessFactor=mix(roughnessFactor,vPart<.5?.55:.8,.8); roughnessFactor*=1.-.4*cRain*step(.5,vPart);',
-  post: '{ vec3 Vv=normalize(vViewPosition); float nv=max(dot(normalize(normal),Vv),0.), l=clamp(dot(reflectedLight.directDiffuse,vec3(.4))/max(dot(diffuseColor.rgb,vec3(.4)),.03),0.,1.); vec3 b=diffuseColor.rgb; outgoingLight+=b*mix(vec3(.17,.165,.19),vec3(.08,.06,.04),l); outgoingLight*=mix(vec3(.95,.98,1.07),vec3(1.05,1.,.95),l); outgoingLight+=pow(1.-nv,3.5)*(b*.5+.08)*mix(vec3(.5,.62,.85),vec3(.55,.35,.8),cNight)*.55; }',
-});
-export async function person(a: Assets, who: Who) { const r = await SkaterRig.person(a, `street-${who}`, paint, DECK[who]); r.layer(1); return r; }
+/** Skin, hair and cloth under real light: measured surface direction and gloss from the scans, blood-warm light bleed at the edge of shadow on skin, a soft fibre sheen on cloth, and hems that move in the wind. */
+const paint = (nor: T.Texture) => (map: T.Texture, gust: { value: number }) => { const m = lit(new T.MeshStandardMaterial({ map, alphaTest: 0.5, side: T.DoubleSide }), 'person2', {
+  uniforms: { tP: { value: nor }, uGust: gust }, vhead: 'attribute vec4 aFx; varying float vPart; uniform float cT,uGust;', vert: 'vPart=aFx.x*4.25;', head: `varying float vPart; uniform sampler2D tP; ${BUMP_GLSL} float skinK;`,
+  pre: '{ vec3 c=diffuseColor.rgb; float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b)); float warm=smoothstep(.12,.3,(c.r-c.b)/max(mx,.01))*step(c.b,c.g)*step(c.g,c.r)*smoothstep(.02,.06,mx); skinK=vPart<.5?warm:0.; if(vPart>1.5) diffuseColor.rgb*=.8; }',
+  r0: 'vec3 pm=texture2D(tP,vMapUv).xyz; roughnessFactor=vPart<.5?mix(pm.z,.46,.35*skinK):vPart>1.5?.5:mix(max(pm.z,.6),.38,cRain*.7);', n0: 'normal=bumped(-vViewPosition,normal,vMapUv,(pm.xy*2.-1.)*vec2(1.,-1.)*(vPart>1.5?0.:1.));',
+  post: '{ vec3 Vv=normalize(vViewPosition); float nv=clamp(dot(normalize(normal),Vv),0.,1.); vec3 b=diffuseColor.rgb; float dl=dot(reflectedLight.directDiffuse,vec3(.33))/max(dot(b,vec3(.33)),.02); float edge=smoothstep(.0,.35,dl)*smoothstep(1.3,.3,dl); outgoingLight+=skinK*b*vec3(.55,.1,.04)*edge*.35; outgoingLight+=(1.-skinK)*step(.5,vPart)*pow(1.-nv,4.)*b*.55*(reflectedLight.indirectDiffuse/max(b,vec3(.03))+dl*.25); outgoingLight+=b*mix(vec3(.02),vec3(.035,.032,.03),cNight); }',
+}), was = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { was.call(m, s, r); s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n if(aFx.z>.01){ float w=sin(position.y*23.+position.x*13.-cT*(5.+9.*uGust))*.55+sin(position.y*41.-position.z*31.+cT*(8.+12.*uGust))*.3+sin(position.x*57.+cT*17.)*.15; transformed+=normal*(w*(.0016+.0075*uGust)+.003*uGust)*aFx.z; }'); }; return m; };
+export async function person(a: Assets, who: Who) { const n = a.tex(`char/street-${who}_n.webp`, false, false); n.flipY = false; const r = await SkaterRig.person(a, `street-${who}`, paint(n), DECK[who]); r.layer(1); return r; }
 export interface Actor { who: Who; rig: SkaterRig; pose: Pose; x: number; y: number; z: number; yaw: number }
 export const actor = (who: Who, rig: SkaterRig): Actor => ({ who, rig, pose: restPose(), x: 0, y: 0, z: 0, yaw: 0 });
+/** Feet stay where they are planted: someone sitting or standing is placed by the lowest sole. */
 export function place(c: Actor, dt: number) { c.rig.root.position.set(c.x, c.y, c.z); c.rig.root.rotation.set(0, c.yaw, 0); c.rig.update(dt, c.pose); }
 
 // ---- poses, all as functions of time
@@ -32,4 +36,6 @@ export function pushup(t: number, tired = 0): Free { const k = 0.5 - 0.5 * cos(t
 /** Spinning on the head: legs scissor open and shut, hands tap the floor to keep it going. Turn the whole rig to spin. */
 export function headspin(t: number): Free { const a = t * 2.1, o = 0.32 + 0.16 * sin(t * 1.3), y = 0.8, tap = max(0, sin(t * 5)); return { hip: [0.02 * sin(t * 3), y, 0.02 * cos(t * 3)], hipR: [0, PI, 0.05 * sin(t * 2)], chest: [0, PI + 0.03 * sin(t * 2.3), 0], head: [0, PI - 0.08, 0], L: [0.42, 0.06 + 0.2 * tap, -0.16], R: [-0.42, 0.06 + 0.2 * (1 - tap), -0.16], fl: [(o + 0.1) * cos(a * 0.5) + 0.05, y + 0.62, o * sin(a * 0.5), 0, PI - 0.6], fr: [-(o + 0.1) * cos(a * 0.5) - 0.05, y + 0.6, -o * sin(a * 0.5), 0, PI - 0.6], knee: [0.3, 0.3, 0.9], elbow: [1, 0.6, 0.1], board: [1.3, 0, 0.6, 0.8, 0, 0] }; }
 export function walk(t: number, k = 1, arms: 'swing' | 'cuffed' | 'hold' = 'swing'): Free { const p = t * 5.6, s = sin(p), foot = (q: number) => { const u = sin(q), v = cos(q); return [F + 0.11 * k * max(0, v), 0.3 * k * u, 0.35 * max(0, v) * k - 0.35 * max(0, -u) * max(0, -v + 0.4)]; }, a = foot(p), b = foot(p + PI), sw = 0.24 * s * k; return { hip: [0.018 * cos(p), HIP - 0.03 + 0.016 * cos(p * 2), 0], hipR: [0.1 * s, 0.03, 0.03 * cos(p)], chest: [-0.1 * s, arms === 'cuffed' ? 0.16 : 0.06, 0], head: [0, arms === 'cuffed' ? 0.34 : 0.03, 0], L: arms === 'cuffed' ? [0.05, 0.92, -0.2] : arms === 'hold' ? [0.3, 1.12, 0.3] : [0.25, 0.86, 0.04 - sw], R: arms === 'cuffed' ? [-0.05, 0.92, -0.2] : [-0.25, 0.86, 0.04 + sw], fl: [0.09, a[0], a[1], 0.05, a[2]], fr: [-0.09, b[0], b[1], -0.05, b[2]], knee: [0.05, 0.1, 1], elbow: arms === 'cuffed' ? [0.9, 0.1, -0.7] : [0.35, -0.5, -0.8], board: null }; }
+/** Recorded movement for people on foot. `off` keeps two people from moving together. */
+export const act = (name: string, t: number, off = 0, o: { w?: number; cycle?: boolean; hands?: boolean; legs?: boolean } = {}) => ({ name, t: t + off, w: o.w ?? 1, cycle: o.cycle, hands: o.hands, legs: o.legs });
 export const ease = (a: number, b: number, t: number) => smooth(a, b, clamp(t, Math.min(a, b), Math.max(a, b)));

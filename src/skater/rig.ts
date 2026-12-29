@@ -5,13 +5,14 @@ import { Board, DECK_TOP } from './board';
 import { dance } from './dance';
 import { HairSim, animeMaterial, loadChr, measure, outlineMaterial, setLook, tintUniforms, type Tint } from './chr';
 import { Drape } from './drape';
+import { Trail } from './trail';
 import { DECKS, FABRICS } from './wardrobe-items';
 
 export { CHARS, type CharId } from './wardrobe';
 import { CHARS, extrasOf, type Outfit } from './wardrobe';
 export interface Pose {
   speed: number; steer: number; lean: number; crouch: number; pushT: number; air: boolean; airT: number; vy: number;
-  flipT: number; shuvT: number; grab: boolean; grind: boolean; boardYaw: number; slide: number; bailT: number; fakie: boolean; landT: number; cheer?: number; /** 0..1 how hard the last landing was */ landK?: number; /** winding up for a jump */ load?: boolean; /** 0..1 fighting for balance */ wob?: number;
+  flipT: number; shuvT: number; grab: boolean; grind: boolean; boardYaw: number; slide: number; bailT: number; fakie: boolean; landT: number; cheer?: number; /** 0..1 how hard the last landing was */ landK?: number; /** winding up for a jump */ load?: boolean; /** 0..1 fighting for balance */ wob?: number; /** wardrobe: off the board, holding it up on its tail */ show?: boolean;
   /** off the board and celebrating: which move, and how long it has been going on (seconds) */ party?: { move: number; t: number } | null;
 }
 export const restPose = (): Pose => ({ speed: 0, steer: 0, lean: 0, crouch: 0.1, pushT: -1, air: false, airT: 0, vy: 0, flipT: -1, shuvT: -1, grab: false, grind: false, boardYaw: 0, slide: 0, bailT: -1, fakie: false, landT: 9 });
@@ -36,16 +37,17 @@ export class SkaterRig {
   root = new T.Group(); board!: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; /** live recolouring, used by the outfit editor */ adj!: Tint; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
   private s = { crouch: 0.1, lean: 0, steer: 0, grab: 0, fak: 0, air: 0, slide: 0, squash: 0, byaw: 0, arms: 0, speed: 0, party: 0, lift: 0 }; private body = new T.Group(); private mv = [0, 0, 9]; private beat = 0; private lastQ = new T.Quaternion();
   private hl = V(0.3, 1, 0.3); private hr = V(-0.1, 1, -0.4); private hvl = V(); private hvr = V(); private t = Math.random() * 10;
-  private drape?: Drape; private deck = -1; private mask = 1; private wet: { value: number } = { value: 0 }; fit!: Outfit;
+  private drape?: Drape; private trail?: Trail; private shown = 0; private twirl = 1; private deck = -1; private mask = 1; private wet: { value: number } = { value: 0 }; fit!: Outfit;
   private constructor() { this.root.add(this.blob); }
   /** Put on another look cut from the same model: colours, fabric, cape and board change on the spot. */
   apply(fit: Outfit) {
     this.fit = fit; setLook(this.adj, fit); const own = CHARS.find((c) => c.id === fit.rider)!.board, deck = extrasOf(fit).deck || 1 + own, kind = FABRICS.find((f) => f.id === fit.fabric)?.drape ?? null;
-    if (deck !== this.deck) { const old = this.board; this.deck = deck; this.board = new Board(DECKS[deck]); this.root.add(this.board.g); if (old) { this.board.g.position.copy(old.g.position); this.board.g.quaternion.copy(old.g.quaternion); this.root.remove(old.g); old.dispose(); } }
+    if (deck !== this.deck) { const old = this.board; this.deck = deck; this.twirl = old ? 0 : 1; const d = DECKS[deck]; this.trail?.dispose(); this.trail = d.trail ? new Trail(d.trail, d.glow ?? [d.ink[1], d.ink[2]]) : undefined; this.board = new Board(d); this.root.add(this.board.g); if (old) { this.board.g.position.copy(old.g.position); this.board.g.quaternion.copy(old.g.quaternion); this.root.remove(old.g); old.dispose(); } }
     if ((this.drape?.kind ?? null) !== kind) { if (this.drape) { this.body.remove(this.drape.mesh); this.drape.dispose(); this.drape = undefined; } if (kind) { this.drape = new Drape(kind, this.gust, this.wet, this.adj); this.body.add(this.drape.mesh); } }
     if (this.mask > 1) this.layer(1);
   }
-  dispose() { this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
+  /** a premium board draws a light trail; the chase camera steps back to show it */ get trails() { return !!this.trail; }
+  dispose() { this.trail?.dispose(); this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
 
   static async load(a: Assets, fit: Outfit, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
     const rig = new SkaterRig(), adj = (rig.adj = tintUniforms(fit.adj)), c = await loadChr(a, fit.model), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
@@ -139,6 +141,14 @@ export class SkaterRig {
       hip.lerp(V(D.hip[0], g + legs * 0.965 + hop, D.hip[2]), pw); dHip.slerp(rot(Yv, D.hipR[0]).multiply(rot(X, D.chest[1] * 0.35)).multiply(rot(Zv, D.hipR[1])), pw);
       const ch = rot(Yv, D.chest[0]).multiply(rot(X, D.chest[1])).multiply(rot(Zv, D.chest[2])); dChest.slerp(ch, pw); dHead.slerp(rot(Yv, D.head[0]).multiply(rot(X, D.head[1])).multiply(rot(Zv, D.head[2])), pw);
     }
+    // --- showing the board: a stomp on the tail flips it upright, the hand catches the nose, and it stands there picture side out
+    this.shown = clamp(this.shown + (p.show && !bail ? dt / 1.05 : -dt / 0.6)); this.twirl = Math.min(1, this.twirl + dt / 0.75); const S = this.shown, held = smooth(0.42, 0.72, S);
+    if (S > 0) {
+      const g = this.footY + 0.002, w = smooth(0.08, 0.6, S), flip = smooth(0.26, 0.62, S), hop = Math.sin(clamp((S - 0.28) / 0.36) * Math.PI) * 0.2, spin = smooth(0, 1, this.twirl) * Math.PI * 2, idle = Math.sin(t * 1.3) * 0.02;
+      const stand = rot(Yv, 0.2 + spin + idle).multiply(rot(Zv, -0.09)).multiply(rot(X, -Math.PI / 2)), at = V(-0.42, 0.425, 0.1).sub(V(0, DECK_TOP, 0).applyQuaternion(stand)); bg.quaternion.slerp(stand, flip); bg.position.lerp(at, flip); bg.position.y += hop;
+      const stomp = smooth(0.02, 0.16, S) * (1 - smooth(0.2, 0.27, S)); fl.lerp(V(0.15, g, 0.05), smooth(0.02, 0.24, S)); fr.lerp(V(-0.14, g, -0.02), smooth(0.36, 0.62, S)); fr.y += stomp * 0.16; fr.z -= (1 - smooth(0.36, 0.62, S)) * 0.1 * smooth(0, 0.16, S); ql.slerp(rot(Yv, 0.3), w); qr.slerp(rot(Yv, -0.35), w);
+      hip.lerp(V(0.035, g + legs * 0.982, 0), w); dHip.slerp(rot(Yv, -0.06).multiply(rot(Zv, 0.06)), w); dChest.slerp(rot(Yv, -0.1 + idle).multiply(rot(X, 0.02)).multiply(rot(Zv, -0.05)), w); dHead.slerp(rot(Yv, 0.05 - 0.35 * (1 - smooth(0.7, 0.95, S))).multiply(rot(X, 0.35 * (1 - smooth(0.7, 0.95, S)))), w);
+    }
     if (lay > 0) {
       const all = rot(X, 1.42 * lay), spin = rot(Zv, roll), tip = spin.multiply(all), lq = (yaw: number, x: number) => tip.clone().multiply(rot(Yv, yaw)).multiply(rot(X, x));
       dHip = dHip.slerp(lq(-0.1, 0.12), lay); dChest = dChest.slerp(lq(0, -0.12), lay); dHead = dHead.slerp(lq(0.15, -0.35), lay);
@@ -152,6 +162,7 @@ export class SkaterRig {
     this.set('spine', dHip.clone().slerp(dChest, 0.3)); this.set('chest', dHip.clone().slerp(dChest, 0.65)); this.set('upperChest', dChest); this.set('neck', dChest.clone().slerp(dHead, 0.45)); this.set('head', dHead);
     // --- legs
     const kneeL = V(-0.75, 0.15, 0.72).applyQuaternion(LQ), kneeR = V(-0.95, 0.1, lerp(-0.12, 0.8, push)).applyQuaternion(LQ);
+    if (S > 0) { kneeL.lerp(V(0.2, 0.1, 1), smooth(0.08, 0.6, S)); kneeR.lerp(V(-0.2, 0.1, 1), smooth(0.08, 0.6, S)); }
     if (D) { kneeL.lerp(V(0.22, 0.1, 1), pw); kneeR.lerp(V(-0.22, 0.1, 1), pw); }
     if (lay > 0) { const k = V(0, -0.8, 0.3).applyQuaternion(rot(Zv, roll)); kneeL.lerp(k, lay); kneeR.lerp(k, lay); }
     this.limb('L_thigh', 'L_calf', fl.multiplyScalar(cm), kneeL, 'L_foot'); this.set('L_foot', ql); this.limb('R_thigh', 'R_calf', fr.multiplyScalar(cm), kneeR, 'R_foot'); this.set('R_foot', qr);
@@ -166,6 +177,7 @@ export class SkaterRig {
     this.set('L_shoulder', dChest); this.set('R_shoulder', dChest);
     const wl = tl.applyQuaternion(dChest).add(sh('L')), wr = tr.applyQuaternion(dChest).add(sh('R'));
     if (hang > 0.15 && !bail && !p.air) { const g = smooth(0.15, 0.7, hang), sd = -Math.sign(s.slide) || 1; (sd > 0 ? wr : wl).lerp(V(-sd * 0.5, 0.16, -0.12), g * 0.85); (sd > 0 ? wl : wr).add(V(0, 0.16 * g, 0)); }
+    if (S > 0) { const w = smooth(0.1, 0.6, S); wl.lerp(V(0.36 * A, -0.7 * A, 0.12 * A).applyQuaternion(dChest).add(sh('L')), w); wr.lerp(V(-0.5, 0.95, 0.22), smooth(0.22, 0.42, S)); wr.lerp(V(-0.385, 0.885, 0.1), held); }
     if (s.grab > 0.01) wr.lerp(onB(-0.11, 0.11, 0.02), s.grab);
     if (lay > 0) { const f = rot(Zv, roll).multiply(rot(X, 1.42 * lay)); wl.lerp(V(0.25, 0.35, 0.18).applyQuaternion(f).add(sh('L')), lay); wr.lerp(V(-0.28, 0.28, 0.2).applyQuaternion(f).add(sh('R')), lay); wl.y = Math.max(wl.y, 0.05); wr.y = Math.max(wr.y, 0.05); }
     const spr = (x: T.Vector3, v: T.Vector3, to: T.Vector3) => { if (dt > 0.1) { x.copy(to); return; } const k = 130, c = 17, h = Math.min(dt, 0.033) / 2; for (let i = 0; i < 2; i++) { v.addScaledVector(V().subVectors(to, x), k * h).multiplyScalar(Math.exp(-c * h)); x.addScaledVector(v, h); } if (x.distanceToSquared(to) > 1) { x.copy(to); v.set(0, 0, 0); } };
@@ -175,6 +187,7 @@ export class SkaterRig {
     for (const h of ['L', 'R']) this.set(`${h}_hand`, this.b[`${h}_fore`].R.clone().multiply(rot(Zv, (h === 'L' ? 1 : -1) * (0.12 + 0.22 * a))));
     // --- hair and cloth feel the apparent wind
     this.gust.value = damp(this.gust.value, clamp(p.speed / 22 + (p.air ? 0.2 : 0)), 4, dt); const w = V(0, p.air ? -p.vy * 0.5 : 0, -(p.fakie ? -1 : 1) * Math.max(p.speed, 0)).applyQuaternion(this.root.quaternion); w.x += 0.9 + Math.sin(t * 0.7) * 0.6; const hd = this.b.head; this.hair.update(dt, hd.P, hd.R, this.root.quaternion, w, t);
+    if (this.trail) { const q = this.root.parent; if (q && this.trail.mesh.parent !== q) q.add(this.trail.mesh); this.trail.update(dt, this.root, p.speed, !bail && !p.party && !p.show && this.root.visible); }
     if (this.drape) this.drape.update(dt, this.b.L_arm.P, this.b.R_arm.P, this.b.neck.P, this.b.upperChest.R, this.b.hips.P, this.root.quaternion.clone().multiply(this.body.quaternion), w, t);
   }
 }

@@ -38,7 +38,7 @@ The host makes a room and shares `/?room=CODE`; opening that link joins it. `wor
 
 ## Wardrobe
 
-Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them and add recoloured versions without a deploy. New garments come from `tools/charlab/roster.ts` (see below).
+Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). Deck graphics are painted in code (`deckart.ts`, also the shop thumbnails) and premium boards leave a trail (`trail.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them and add recoloured versions without a deploy. New garments come from `tools/charlab/roster.ts` (see below).
 
 ## Stadiums
 
@@ -66,7 +66,7 @@ Optional. The browser crops a photo to 96 px and re-encodes it, `shared/avatar.t
 
 ## Seasons
 
-`After the rain` (blue sky, puddles, no rain), `Autumn` (dry road, falling leaves), `Monsoon` (rain, wet road). Each is one preset in `src/core/weather.ts` that drives light, sky, foliage, ground, water and weather together.
+`After the rain` (blue sky, puddles, no rain), `Autumn` (dry road, falling leaves), `Monsoon` (rain, wet road). Each is one preset in `src/core/weather.ts` that drives light, shadow softness, bloom, sky, foliage, ground, water and weather together. Airborne water is lit from its own thickness (`src/core/splash.ts`), so it takes on the colour of each season's sky.
 
 ## Rebuilding the riders
 

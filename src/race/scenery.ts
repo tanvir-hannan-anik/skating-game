@@ -23,11 +23,11 @@ export function buildRace(scene: T.Scene, a: Assets, q: Quality, sim: RaceSim, c
   const AUTUMN = look.leaves, green = look.pine, GT = new T.Color(look.groundTint), r = rng(seed), kit = treeKit(a, look.pine), leafT = leafTex();
   const mats: Record<string, T.Material> = {
     ...buildingMats(a),
-    road: a.pbr('asphalt_02', { color: 0xb0a59b, fx: { macro: 0.3, macroScale: 0.09, lanes: true, wet: look.wet || look.puddles ? 'road' : undefined } }),
+    road: a.pbr('asphalt_02', { color: new T.Color(0xb0a59b).multiplyScalar(look.road), fx: { macro: 0.3, macroScale: 0.09, lanes: true, wet: look.wet || look.puddles ? 'road' : undefined } }),
     paintY: patch(new T.MeshStandardMaterial({ color: 0xf2a614, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { worn: 0.24 }),
     paintW: patch(new T.MeshStandardMaterial({ color: 0xded8cb, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { worn: 0.28 }),
     tar: new T.MeshStandardMaterial({ color: 0x1a181a, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
-    patchM: a.pbr('asphalt_02', { color: 0x5d5755, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    patchM: a.pbr('asphalt_02', { color: new T.Color(0x5d5755).multiplyScalar(look.road), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     walk: a.pbr('concrete_pavers_02', { fx: { macro: 0.35, wet: look.wet > 0.5 ? 'damp' : undefined } }), curb: a.pbr('concrete_floor_worn_001', { color: 0xc9bfb0 }), ground: a.pbr(look.ground, { color: GT, fx: { macro: 0.5, macroScale: 0.06 } }), post: new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 }), pole: a.pbr('brown_planks_03', { color: 0x8a7a70 }),
     rock: a.pbr('rock_face', { fx: { macro: 0.4 } }), wood: a.pbr('brown_planks_03', { fx: { macro: 0.25 } }), concrete: a.pbr('concrete_wall_006', { fx: { macro: 0.4, macroScale: 0.05 } }),
     steel: new T.MeshStandardMaterial({ color: 0x9ba1a6, metalness: 0.85, roughness: 0.45 }), rail: patch(new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.5 }), { macro: 0.5, macroScale: 0.7 }),
@@ -232,7 +232,7 @@ function landscape(scene: T.Scene, a: Assets, q: Quality, mats: Record<string, T
   // lake
   const nT = canvasTex(256, 256, (x) => { const im = x.createImageData(256, 256), h = (i: number, j: number) => { const w = (v: number) => ((v % 256) + 256) % 256; let s = 0; for (const [fx, fy, k, p] of [[3, 5, 1, 0], [7, -4, 0.7, 2], [-11, 9, 0.5, 1], [17, 13, 0.32, 4], [-23, 19, 0.22, 3], [31, -29, 0.14, 5]]) s += k * Math.sin(((w(i) * fx + w(j) * fy) / 256) * 6.28318 + p); return s; }; for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) { const dx = h(i + 1, j) - h(i - 1, j), dy = h(i, j + 1) - h(i, j - 1), o = (j * 256 + i) * 4; im.data[o] = 128 - dx * 90; im.data[o + 1] = 128 - dy * 90; im.data[o + 2] = 235; im.data[o + 3] = 255; } x.putImageData(im, 0, 0); }, false);
   nT.wrapS = nT.wrapT = T.RepeatWrapping; nT.repeat.set(170, 170); nT.anisotropy = q.aniso;
-  const lm2 = new T.MeshStandardMaterial({ color: look.water, roughness: 0.16, metalness: 0.3, normalMap: nT, normalScale: new T.Vector2(0.3, 0.3), envMapIntensity: 1.15 });
+  const lm2 = new T.MeshStandardMaterial({ color: look.water, roughness: 0.16, metalness: 0.3, normalMap: nT, normalScale: new T.Vector2(0.3, 0.3), envMapIntensity: look.lake });
   lm2.onBeforeCompile = (s) => { // three drifting scales so no single wave tile can be seen, flattened with distance
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `vec2 wu = vNormalMapUv; mat2 wr = mat2(.8,.6,-.6,.8);
       vec3 mapN = (texture2D(normalMap, wu).xyz + texture2D(normalMap, wr*wu*.283+.31).xyz*1.3 + texture2D(normalMap, wr*wr*wu*.071-.17).xyz*1.2)/3.5*2.-1.;

@@ -1,6 +1,7 @@
 import { buy, clothItem, coins, deckItem, fabricItem, hairItem, has, unpaid, type Item } from '../shop';
 import { CHARS, dressUp, extrasOf, outfits, wear, type CharId, type Outfit } from '../skater/wardrobe';
 import { CLOTHS, DECKS, FABRICS, HAIRS, readLook, type Extras, type Swatch } from '../skater/wardrobe-items';
+import { deckThumb } from '../skater/deckart';
 import { el } from './ui';
 
 export const purse = () => el('span', { class: 'purse' }, el('i', { class: 'coin' }), coins().toLocaleString('en-US'));
@@ -18,7 +19,7 @@ export function closet(current: Outfit, h: ClosetHooks) {
     rider: () => [el('div', { class: 'riderlist', role: 'group', 'aria-label': 'Rider' }, ...CHARS.map((c) => card(c.id === who, el('img', { src: `/assets/ui/face-${c.id}.webp`, alt: '', width: 52, height: 52 }), c.name, c.line, null, () => { if (c.id === who) return; who = c.id; const o = wear(who, localStorage.getItem(`ember.fit.${who}`)); base = readLook(o.id).id; x = { ...extrasOf(o) }; put(); }))), colours('Hair', HAIRS, 'hair', hairItem)],
     outfit: () => [el('div', { class: 'fits', role: 'group', 'aria-label': 'Outfits' }, ...outfits(who).filter((o) => !o.fabric).map((o) => card(o.id === base, dots(o), o.name, '', null, () => { base = o.id; put(); }))), colours('Top colour', CLOTHS, 'top', clothItem), colours('Trouser colour', CLOTHS, 'pants', clothItem),
       el('div', {}, el('h3', {}, 'Animated outfits', el('small', {}, 'One purchase fits every rider')), el('div', { class: 'fits', role: 'group', 'aria-label': 'Animated outfits' }, ...outfits(who).filter((o) => o.fabric).map((o) => card(o.id === base, dots(o), o.name, FABRICS.find((f) => f.id === o.fabric)?.line ?? '', fabricItem(o.fabric!), () => { base = o.id; x = { ...x, top: 0, pants: 0 }; put(); }))))],
-    board: () => [el('div', { class: 'fits', role: 'group', 'aria-label': 'Boards' }, ...DECKS.map((d, n) => card(n === x.deck, el('i', { class: 'deckpic' + (d.glow ? ' live' : ''), style: `--a:${d.ink[0]};--b:${d.ink[1]};--c:${d.ink[2]}` }), d.name, d.glow ? 'Lights up the road' : '', deckItem(n), () => { x = { ...x, deck: n }; put(); })))],
+    board: () => [el('div', { class: 'fits', role: 'group', 'aria-label': 'Boards' }, ...DECKS.map((d, n) => card(n === x.deck, el('img', { class: 'deckpic' + (d.glow ? ' live' : ''), src: deckThumb(n ? d : DECKS[1 + CHARS.find((c) => c.id === who)!.board]), alt: '', width: 30, height: 100 }), d.name, d.line ?? '', deckItem(n), () => { x = { ...x, deck: n }; put(); })))],
   };
   const draw = () => {
     const top = side.scrollTop, o = look(), due = unpaid(o, x), sum = due.reduce((a, i) => a + i.price, 0), short = sum - coins(); money.replaceChildren(purse());

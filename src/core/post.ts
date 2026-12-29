@@ -82,7 +82,7 @@ export class Post {
     this.sharp = q.sharp ?? (q.tier === 'lite' ? 0.25 : 0.45);
     const fx: Effect[] = [this.speedFx];
     if (sp) fx.push((this.shaftFx = new ShaftFx(sp.rt.texture, new T.Color(...glow), (this.shaftK = shafts * 1.9))));
-    fx.push(new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.05, luminanceSmoothing: 0.35, intensity: g.bloom, radius: 0.72, levels: q.tier === 'lite' ? 5 : 7 }));
+    fx.push(new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.6, intensity: g.bloom, radius: 0.78, levels: q.tier === 'lite' ? 5 : 7 }));
     fx.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.gradeFx, new VignetteEffect({ offset: 0.28, darkness: 0.5 }));
     this.composer.addPass(new EffectPass(cam, ...fx));
     this.composer.outputBuffer.samples = 0; // only the scene itself needs multisampling, not the full-screen passes after it

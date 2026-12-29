@@ -63,7 +63,7 @@ const quality = (t: Gfx) => guard(async () => { const was = playing; engine.setG
 const dress = () => guard(async () => {
   if (busy) return; if (!race || race.online) await load('race'); const r = race!; r.restart(ui.set.difficulty); r.phase = 'dress'; r.spin = 0.45; r.low = false;
   const was = ui.set.fit, wearOut = (o: Outfit) => { keepFit(o); r.names[0] = nameOf(o); r.phase = 'attract'; r.settle(); ui.menu(); };
-  ui.show(closet(was, { pick: (o) => void r.dress(o).catch(() => {}), spin: (d) => { r.spin += d; }, click: () => { snd.start(); snd.knock(); }, bought: () => snd.good(), view: (t) => { r.low = t === 'board'; r.spin = t === 'board' ? 1.25 : 0.45; }, done: (o) => void r.dress(o).catch(() => {}).then(() => wearOut(o)), back: () => void r.dress(was).catch(() => {}).then(() => wearOut(was)) }));
+  ui.show(closet(was, { pick: (o) => void r.dress(o).catch(() => {}), spin: (d) => { r.spin += d; }, click: () => { snd.start(); snd.knock(); }, bought: () => snd.good(), view: (t) => { r.low = t === 'board'; r.spin = t === 'board' ? -0.12 : 0.45; }, done: (o) => void r.dress(o).catch(() => {}).then(() => wearOut(o)), back: () => void r.dress(was).catch(() => {}).then(() => wearOut(was)) }));
 });
 
 // ---- online rooms

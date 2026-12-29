@@ -25,7 +25,11 @@ Three.js + TypeScript + Vite, served by a Cloudflare Worker. Rooms run on Durabl
 
 ## Graphics
 
-Standard, High and Ultra are fixed presets in `src/core/quality.ts`. Auto picks one from the device, then `src/core/governor.ts` turns single features down or up from measured frame times and remembers where it settled. Wet roads keep their planar mirror at every level.
+Standard, High and Ultra are fixed presets in `src/core/quality.ts`; phones and tablets get their own version of each (more resolution and multisampling, no memory-hungry passes), capped to what the graphics chip reports. If a chosen level turns out unplayable it is eased down while it runs, and if the device takes the graphics context away the game reloads one level lower. Auto picks one from the device, then `src/core/governor.ts` turns single features down or up from measured frame times and remembers where it settled. Wet roads keep their planar mirror at every level.
+
+## Races
+
+Obstacles, coins and traffic come from a seed that changes every race (`RaceSim`), so no two are alike; the roadside, houses and puddles have their own seed that lasts as long as the loaded world. Online, both seeds are derived from the room code and round, so everyone gets the same road. After the line riders park, step off the board and dance (`src/skater/dance.ts`).
 
 ## Online races
 

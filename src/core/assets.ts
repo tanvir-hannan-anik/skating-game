@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Quality } from './quality';
 import { SKYU, SKY_GLSL } from './sky';
 import { RIP } from './ripples';
+import { LENGTH } from '../race/track';
 
 /** Uniforms shared by every patched material. */
 export const U = {
@@ -10,6 +11,7 @@ export const U = {
   sunDir: { value: new T.Vector3(0, 0.4, -1).normalize() },
   sunColor: { value: new T.Color(1, 0.8, 0.55) },
   gust: { value: 1 },
+  /** distance at which grass has shrunk to nothing */ lawn: { value: 85 },
   /** drifting cloud shadows over sunlit ground */ cloud: { value: 0 },
   mist: { value: new T.Vector4(0, 0, 0.02, 0) }, // strength, base height, falloff, unused
 };
@@ -52,7 +54,10 @@ export class Assets {
     const k = path + srgb;
     let t = this.cache.get(k);
     if (!t) {
-      let done!: () => void; const wait = new Promise<void>((k) => (done = k)); t = this.loader.load(`/assets/${path}`, (tx) => { this.shrink(tx); done(); }, undefined, done); this.waits.set(t, wait);
+      let done!: () => void; const wait = new Promise<void>((k) => (done = k)); const url = `/assets/${path}`, got = (tx: T.Texture) => { this.shrink(tx, path.startsWith('char/') ? this.q.skin : undefined); done(); };
+      t = this.loader.load(url, got, undefined, () => { // one dropped request must not leave a hole in the world for the whole session
+        const own = t!, again = (n: number) => setTimeout(() => this.loader.load(url, (tx) => { own.image = tx.image; own.needsUpdate = true; got(own); }, undefined, () => (n ? again(n - 1) : done())), 700); again(2);
+      }); this.waits.set(t, wait);
       if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping;
       if (srgb) t.colorSpace = T.SRGBColorSpace;
       t.anisotropy = this.q.aniso;
@@ -62,12 +67,17 @@ export class Assets {
   }
   private waits = new Map<T.Texture, Promise<void>>();
   ready(t: T.Texture) { return this.waits.get(t); }
-  /** Halve texture resolution on small GPUs (a quarter of the memory). */
-  private shrink(t: T.Texture) {
+  /** Resolves when every texture asked for so far is in memory, uploading each to the graphics chip as it arrives so none of it happens during play. */
+  async settle(r: T.WebGLRenderer, progress?: (k: number) => void, limit = 25_000) {
+    let n = 0; const all = [...this.waits], late = new Promise<void>((k) => setTimeout(k, limit));
+    await Promise.race([late, Promise.all(all.map(async ([t, w]) => { await w; if (t.image) r.initTexture(t); progress?.(++n / all.length); }))]);
+  }
+  /** Smaller textures on small GPUs: half the size is a quarter of the memory. */
+  private shrink(t: T.Texture, max?: number) {
     const img = t.image as HTMLImageElement;
-    if (this.q.texScale >= 1 || !img?.width || img.width < 1024 || img.width > 2048) return;
+    if (!img?.width || img.width < 1024 || img.width > 2048) return; const k = Math.min(this.q.texScale, max ? max / img.width : 1); if (k >= 1) return;
     const c = document.createElement('canvas');
-    c.width = img.width * this.q.texScale; c.height = img.height * this.q.texScale;
+    c.width = img.width * k; c.height = img.height * k;
     c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
     t.image = c; t.needsUpdate = true;
   }
@@ -102,10 +112,10 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (s, r) => {
     prev?.call(m, s, r);
-    s.uniforms.uTime = U.time; s.uniforms.uSunDir = U.sunDir; s.uniforms.uSunCol = U.sunColor; s.uniforms.uWind = U.wind;
+    s.uniforms.uTime = U.time; s.uniforms.uSunDir = U.sunDir; s.uniforms.uSunCol = U.sunColor; s.uniforms.uWind = U.wind; s.uniforms.uLawn = U.lawn;
     s.uniforms.fxA = { value: new T.Vector4(fx.macro ?? 0, fx.macroScale ?? 0.11, 1 - (fx.worn ?? 0), fx.glow ?? 0) }; s.uniforms.fxB = { value: new T.Vector2(...(fx.grime ?? [0, 1])) }; s.uniforms.fxW = { value: fx.wind ?? 0 };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; uniform float uTime; uniform float uWind; uniform float fxW;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; uniform float uTime; uniform float uWind; uniform float fxW; uniform float uLawn;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         ${fx.wind ? `{ vec3 o=vec3(0.);
           #ifdef USE_INSTANCING
@@ -120,7 +130,7 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
  #ifdef USE_INSTANCING
  o=instanceMatrix[3].xyz;
  #endif
- float h=position.y*position.y; float wv=sin(uTime*2.1+o.x*.21+o.z*.27)*.5+.5; wv=wv*wv; float fl=sin(uTime*7.3+o.x*3.1+o.z*2.3+position.x*9.); transformed.x+=(wv*1.25+fl*.16)*h*1.5; transformed.z+=(wv*.6+cos(uTime*6.1+o.z*2.9)*.14)*h*1.5; transformed.y-=wv*h*.45; }` : ''}`)
+ float h=position.y*position.y; float wv=sin(uTime*2.1+o.x*.21+o.z*.27)*.5+.5; wv=wv*wv; float fl=sin(uTime*7.3+o.x*3.1+o.z*2.3+position.x*9.); transformed.x+=(wv*1.25+fl*.16)*h*1.5; transformed.z+=(wv*.6+cos(uTime*6.1+o.z*2.9)*.14)*h*1.5; transformed.y-=wv*h*.45; transformed*=1.-smoothstep(uLawn*.5,uLawn*.92,distance(o,cameraPosition)); }` : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         { vec4 wp=vec4(transformed,1.);
           #ifdef USE_INSTANCING
@@ -142,7 +152,7 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
       Object.assign(s.uniforms, WET, RIP, { skyMap: SKYU.map, skyRot: SKYU.rot, skyK: SKYU.k });
       f = f.replace('void main() {', `uniform float uWet,uPud,uRain,uRefOn; uniform sampler2D tPud,tRef,tRip,tWav; uniform mat4 uRefM; uniform vec3 uWetN; uniform vec4 uRipO; float gPud,gDamp,gDeep; vec2 gRip; ${SKY_GLSL}\nvoid main() {`);
       // where water stands: an antialiased shoreline, a depth estimate and a damp margin around it
-      col += fx.wet === 'road' ? `{ vec2 st=vMapUv*4.; float pm=texture2D(tPud,vec2((st.y+60.)/2220.,(st.x+8.)/16.)).r; pm+=(fxF(vWP.xz*1.3)-.5)*.2*step(.05,pm); float aa=clamp(fwidth(pm),.012,.09); gPud=smoothstep(.53-aa,.53+aa,pm)*min(uPud,1.); gDeep=smoothstep(.5,.78,pm)*gPud; gDamp=max(uWet,smoothstep(.3,.52,pm)*min(uPud,1.)); }`
+      col += fx.wet === 'road' ? `{ vec2 st=vMapUv*4.; float pm=texture2D(tPud,vec2((st.y+60.)/${(LENGTH + 60).toFixed(1)},(st.x+8.)/16.)).r; pm+=(fxF(vWP.xz*1.3)-.5)*.2*step(.05,pm); float aa=clamp(fwidth(pm),.012,.09); gPud=smoothstep(.53-aa,.53+aa,pm)*min(uPud,1.); gDeep=smoothstep(.5,.78,pm)*gPud; gDamp=max(uWet,smoothstep(.3,.52,pm)*min(uPud,1.)); }`
         : fx.wet === 'flat' ? `{ float pm=fxF(vWP.xz*.11+3.)*.62+fxF(vWP.xz*.45)*.38; float fl=smoothstep(.985,.999,normalize(cross(dFdx(vWP),dFdy(vWP))).y); float aa=clamp(fwidth(pm),.006,.05); gPud=smoothstep(.58-aa,.58+aa,pm)*min(uPud,1.)*fl*step(abs(vWP.y),.02); gDeep=smoothstep(.57,.72,pm)*gPud; gDamp=max(uWet,smoothstep(.4,.57,pm)*min(uPud,1.)*fl); }` : `gPud=0.; gDeep=0.; gDamp=uWet;`;
       col += `gRip=vec2(0.); if(gPud>.01){ vec2 w1=texture2D(tWav,vWP.xz*.19+uTime*vec2(.017,.011)).rg+texture2D(tWav,vWP.zx*.47-uTime*vec2(.021,.029)).rg-1.; gRip=w1*(.05+.1*uRain); vec2 ru=(vWP.xz-uRipO.xy)*uRipO.z+.5; vec2 ed=min(ru,1.-ru); if(uRipO.w>.5&&min(ed.x,ed.y)>0.){ float e=.0045; gRip+=vec2(texture2D(tRip,ru-vec2(e,0.)).r-texture2D(tRip,ru+vec2(e,0.)).r,texture2D(tRip,ru-vec2(0.,e)).r-texture2D(tRip,ru+vec2(0.,e)).r)*.8; } }
         diffuseColor.rgb*=mix(1.,.5,gDamp); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.42,.5,.52),gPud*(.45+.55*gDeep));`;
@@ -154,6 +164,8 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
         rf*=mix(vec3(1.),vec3(.93,.98,1.),gPud); float gl=pow(max(dot(rd,uSunDir),0.),900.)*gPud*(1.-uRain); float k=gPud*fr*.96+(1.-gPud)*gDamp*pow(1.-cs,3.)*.6;
         outgoingLight=mix(outgoingLight,rf,clamp(k,0.,1.))+uSunCol*gl*5.; float lip=gPud*(1.-gPud)*4.; outgoingLight*=1.-lip*.22; }`;
     }
+    // Bumps smaller than a pixel turn into roughness; otherwise far-off surfaces sparkle as the camera moves.
+    if ((m as T.MeshStandardMaterial).isMeshStandardMaterial && (m as T.MeshStandardMaterial).normalMap) nor = `{ vec3 dn=fwidth(normal); roughnessFactor=sqrt(min(1.,roughnessFactor*roughnessFactor+min(dot(dn,dn)*.6,.4))); }` + nor;
     if (fx.worn) col += `{ float n=fxF(vWP.xz*2.3)*.55+fxN(vWP.xz*19.)*.45; if(n>fxA.z) discard; diffuseColor.rgb*=.72+.5*fxN(vWP.xz*7.); }`;
     if (fx.glow) emi += `{ vec3 vd=normalize(vWP-cameraPosition); float b=pow(max(dot(vd,uSunDir),0.),3.); totalEmissiveRadiance+=diffuseColor.rgb*uSunCol*fxA.w*(.22+b*1.5); }`;
     if (fx.glow) { // foliage: keep crown normals on both faces, and keep alpha coverage when mip-mapped

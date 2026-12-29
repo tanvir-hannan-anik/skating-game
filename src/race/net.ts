@@ -1,6 +1,6 @@
 import { STATE_LEN, type RoomView, type ToClient, type ToServer } from '../../shared/protocol';
 import { clamp, lerp } from '../core/noise';
-import type { RaceSim, Skater } from './sim';
+import { AIR_G, FLIP, type RaceSim, type Skater } from './sim';
 const FLAG = { air: 1, bail: 2 } as const, r3 = (n: number) => Math.round(n * 1000) / 1000;
 export const pack = (k: Skater, ms: number) => [Math.round(ms), r3(k.s), r3(k.x), r3(k.h), r3(k.v), r3(k.vx), r3(k.vh), (k.state === 'air' ? FLAG.air : 0) | (k.state === 'bail' ? FLAG.bail : 0), r3(k.steer), r3(k.crouch), r3(k.pushT), r3(k.trick), r3(k.bailT), r3(k.slide)];
 /** Recent snapshots of one remote rider. Playback runs slightly in the past for smoothness, then is carried forward so positions on the road stay honest. */
@@ -10,9 +10,9 @@ export class Track {
   apply(k: Skater, now: number) {
     const b = this.buf; if (!b.length) return; const t = now - this.delay; let i = b.length - 1; while (i > 0 && b[i][0] > t) i--; const A = b[i], B = b[i + 1], near = B && t - A[0] > (B[0] - A[0]) / 2 ? B : A, dt = clamp((t - near[0]) / 1000, -0.4, 0.5);
     if (B && t >= A[0]) { const f = (t - A[0]) / Math.max(1, B[0] - A[0]); k.s = lerp(A[1], B[1], f); k.x = lerp(A[2], B[2], f); k.h = Math.max(0, lerp(A[3], B[3], f)); k.v = lerp(A[4], B[4], f); k.vx = lerp(A[5], B[5], f); k.steer = lerp(A[8], B[8], f); k.crouch = lerp(A[9], B[9], f); }
-    else { const e = clamp((t - A[0]) / 1000, 0, 0.45); k.s = A[1] + A[4] * e; k.x = clamp(A[2] + A[5] * e * 0.5, -10.4, 10.4); k.h = A[7] & FLAG.air ? Math.max(0, A[3] + A[6] * e - 4.9 * e * e) : A[3]; k.v = A[4]; k.vx = A[5]; k.steer = A[8]; k.crouch = A[9]; }
+    else { const e = clamp((t - A[0]) / 1000, 0, 0.45); k.s = A[1] + A[4] * e; k.x = clamp(A[2] + A[5] * e * 0.5, -10.4, 10.4); k.h = A[7] & FLAG.air ? Math.max(0, A[3] + A[6] * e - 0.5 * AIR_G * e * e) : A[3]; k.v = A[4]; k.vx = A[5]; k.steer = A[8]; k.crouch = A[9]; }
     k.s += k.v * (this.delay / 1000); // carry forward: who is ahead must match what the other player sees
-    const was = k.state; k.state = near[7] & FLAG.bail ? 'bail' : near[7] & FLAG.air ? 'air' : 'ride'; k.vh = near[6]; k.airT = k.state === 'air' ? (was === 'air' ? k.airT + 1 / 60 : 0) : 0; k.pushT = near[10] < 0 ? -1 : clamp(near[10] + dt / 0.72, 0, 0.999); k.trick = near[11] < 0 ? -1 : clamp(near[11] + dt / 0.52, 0, 0.999); k.bailT = k.state === 'bail' ? Math.max(0, near[12] + dt) : 0; k.slide = near[13];
+    const was = k.state; k.state = near[7] & FLAG.bail ? 'bail' : near[7] & FLAG.air ? 'air' : 'ride'; k.vh = near[6]; k.airT = k.state === 'air' ? (was === 'air' ? k.airT + 1 / 60 : 0) : 0; k.pushT = near[10] < 0 ? -1 : clamp(near[10] + dt / 0.72, 0, 0.999); k.trick = near[11] < 0 ? -1 : clamp(near[11] + dt / FLIP, 0, 0.999); k.bailT = k.state === 'bail' ? Math.max(0, near[12] + dt) : 0; k.slide = near[13];
   }
 }
 export type RoomEvent = { t: 'room'; room: RoomView; you: number } | { t: 'go'; at: number; round: number } | { t: 'link'; up: boolean } | { t: 'err'; m: string; fatal: boolean };

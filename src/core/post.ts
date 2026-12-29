@@ -62,7 +62,7 @@ export class Post {
   dials(ao: boolean, shafts: boolean) { if (this.ao) this.ao.enabled = ao; if (this.shaftPass) { this.shaftPass.enabled = shafts; this.shaftFx!.uniforms.get('k')!.value = shafts ? this.shaftK : 0; } }
   /** Depth of field for menus and finishes only; play stays sharp. */
   blurDepth(at: T.Vector3 | null) { if (!this.dofPass) return; this.dofPass.enabled = !!at; if (at) this.focus.copy(at); }
-  composer: EffectComposer;
+  composer: EffectComposer; private sharp = 0.45;
   private speedFx = new SpeedEffect(); private gradeFx = new GradeEffect();
   constructor(private r: T.WebGLRenderer, scene: T.Scene, private cam: T.PerspectiveCamera, q: Quality, g: Grade, sunDir: T.Vector3, light: SunLight, shafts: number, glow: [number, number, number]) {
     r.toneMapping = T.NoToneMapping; r.toneMappingExposure = g.exposure;
@@ -79,18 +79,19 @@ export class Post {
     if (q.dof) { this.dof = new DepthOfFieldEffect(cam, { focusDistance: 6, focusRange: 5, bokehScale: 3.2, resolutionScale: 0.6 }); this.dof.target = this.focus; this.dofPass = new EffectPass(cam, this.dof); this.dofPass.enabled = false; this.composer.addPass(this.dofPass); }
     const lo = this.gradeFx.uniforms, set = (k: string, v: any) => (lo.get(k)!.value = v);
     set('lo', new T.Vector3(...g.lo)); set('hi', new T.Vector3(...g.hi)); set('sat', g.sat); set('con', g.con);
-    this.speedFx.uniforms.get('sharp')!.value = q.tier === 'lite' ? 0.25 : 0.45;
+    this.sharp = q.sharp ?? (q.tier === 'lite' ? 0.25 : 0.45);
     const fx: Effect[] = [this.speedFx];
     if (sp) fx.push((this.shaftFx = new ShaftFx(sp.rt.texture, new T.Color(...glow), (this.shaftK = shafts * 1.9))));
     fx.push(new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1.05, luminanceSmoothing: 0.35, intensity: g.bloom, radius: 0.72, levels: q.tier === 'lite' ? 5 : 7 }));
     fx.push(new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.gradeFx, new VignetteEffect({ offset: 0.28, darkness: 0.5 }));
     this.composer.addPass(new EffectPass(cam, ...fx));
-    if (!q.msaa) this.composer.addPass(new EffectPass(cam, q.smaa ? new SMAAEffect({ preset: SMAAPreset.HIGH }) : new FXAAEffect()));
+    this.composer.outputBuffer.samples = 0; // only the scene itself needs multisampling, not the full-screen passes after it
+    if (!q.msaa || q.thin) this.composer.addPass(new EffectPass(cam, q.smaa ? new SMAAEffect({ preset: SMAAPreset.HIGH }) : new FXAAEffect()));
     // last, because effects copy the buffer type when they are added and need alpha themselves
     if (q.thin) for (const b of [this.composer.inputBuffer, this.composer.outputBuffer]) { Object.assign(b.texture, THIN); b.dispose(); }
   }
   set(speedBlur: number, hurt: number, focus?: T.Vector2) {
-    this.speedFx.uniforms.get('amount')!.value = speedBlur;
+    this.speedFx.uniforms.get('amount')!.value = speedBlur; this.speedFx.uniforms.get('sharp')!.value = this.sharp * (1 - 0.7 * Math.min(1, speedBlur / 0.5)); // sharpening a fast-moving picture only makes it sparkle
     this.gradeFx.uniforms.get('hurt')!.value = hurt;
     if (focus) this.speedFx.uniforms.get('focus')!.value.copy(focus);
   }

@@ -17,11 +17,33 @@ describe('track', () => {
     for (let s = 20; s < 2100; s += 97) for (const t of [-30, 5, 30]) { const p = K.place(s, t, 0, { x: 0, y: 0, z: 0 }), n = K.nearest(p.x, p.z); expect(Math.abs(n.s - s)).toBeLessThan(3); expect(Math.abs(n.t - t)).toBeLessThan(0.6); }
   });
 });
+const SEEDS = [1, 7, 23, 99, 1234, 777777];
+describe('variety', () => {
+  const road = (r: RaceSim) => r.obs.filter((o) => ['plank', 'barrier', 'kicker', 'cone'].includes(o.kind)).map((o) => `${o.kind}${o.s.toFixed(1)}:${o.x.toFixed(1)}`).join(), side = (r: RaceSim) => r.obs.filter((o) => ['tree', 'lamp', 'rock', 'planter'].includes(o.kind)).map((o) => `${o.kind}${o.s.toFixed(1)}`).join(), cars = (r: RaceSim) => r.cars.map((c) => `${c.kind}${c.s.toFixed(0)}:${c.x}`).join();
+  it('a new seed changes obstacles, coins and traffic but keeps the built roadside', () => {
+    const a = new RaceSim(['a'], 1, 5, { world: 3 }), b = new RaceSim(['a'], 1, 6, { world: 3 }), c = new RaceSim(['a'], 1, 5, { world: 4 });
+    expect(road(a)).not.toBe(road(b)); expect(cars(a)).not.toBe(cars(b)); expect(side(a)).toBe(side(b)); expect(side(a)).not.toBe(side(c)); expect(road(a)).toBe(road(c));
+  });
+});
+describe('jump and finish', () => {
+  it('a jump is a clean arc with a sensible height and hang time, whatever the frame rate', () => {
+    for (const hz of [30, 60, 144]) { const r = new RaceSim(['a'], 1, 7); r.started = true; r.cars.length = 0; r.obs.length = 0; const p = r.player; p.v = 12; let top = 0, air = 0; for (let i = 0; i < hz * 2; i++) { r.step(1 / hz, { ...idle, jump: i === 0 }); top = Math.max(top, p.h); if (p.state === 'air') air += 1 / hz; } expect(top).toBeGreaterThan(0.78); expect(top).toBeLessThan(0.9); expect(air).toBeGreaterThan(0.66); expect(air).toBeLessThan(0.82); }
+  });
+  it('a jump pressed just before landing fires on touchdown instead of a doomed flip', () => {
+    const r = new RaceSim(['a'], 1, 7); r.started = true; r.cars.length = 0; r.obs.length = 0; const p = r.player; p.v = 12; let jumps = 0, sent = false;
+    for (let i = 0; i < 120; i++) { const late = p.state === 'air' && p.vh < 0 && p.h < 0.4 && !sent; if (late) sent = true; r.step(1 / 60, { ...idle, jump: i === 0 || late }); jumps += r.ev.filter((e) => e.t === 'jump').length; expect(p.state).not.toBe('bail'); }
+    expect(jumps).toBe(2);
+  });
+  it('every rider stops at a separate spot past the line, out of the traffic', () => {
+    for (const v of [3, 15, 29]) { const r = new RaceSim(['a', 'b', 'c', 'd']); r.started = true; r.sk.forEach((k, i) => { k.s = K.FINISH - 2; k.x = 5 - i; k.v = v; }); for (let i = 0; i < 60 * 14; i++) r.step(1 / 60, go()); for (const k of r.sk) { expect(k.v).toBe(0); expect(k.s).toBeLessThan(K.BRIDGE1); expect(k.x).toBeLessThan(0); for (const o of r.sk) if (o !== k) expect(Math.hypot(o.s - k.s, o.x - k.x)).toBeGreaterThan(1.4); } }
+  });
+});
 describe('race sim', () => {
   it('holds everyone on the line until the start', () => { const r = new RaceSim(['a', 'b', 'c', 'd']); for (let i = 0; i < 60; i++) r.step(1 / 60, go()); expect(r.player.s).toBeLessThan(K.START); });
   it('always leaves room to get past obstacles', () => {
-    const r = new RaceSim(['a']);
-    for (let s = 100; s < K.FINISH; s += 1) { let free = 0; for (let x = -6.5; x <= 6.5; x += 0.5) if (!r.obs.some((o) => o.kind === 'barrier' && Math.abs(o.s - s) < 3 && Math.abs(o.x - x) < o.hw + 0.4)) free++; expect(free).toBeGreaterThan(9); }
+    for (const seed of SEEDS) { const r = new RaceSim(['a'], 1, seed);
+    for (let s = 100; s < K.FINISH; s += 1) { let free = 0; for (let x = -6.5; x <= 6.5; x += 0.5) if (!r.obs.some((o) => o.kind === 'barrier' && Math.abs(o.s - s) < 3 && Math.abs(o.x - x) < o.hw + 0.4)) free++; if (free <= 9) throw new Error(`blocked at ${s}, seed ${seed}`); }
+    expect(r.coins.length).toBeLessThanOrEqual(400); }
   });
   it('jump clears a barrier, riding into it does not', () => {
     for (const jump of [true, false]) {
@@ -31,8 +53,8 @@ describe('race sim', () => {
       expect(bailed).toBe(!jump);
     }
   });
-  it('traffic never overlaps itself or a closed lane', () => {
-    const r = new RaceSim(['a', 'b', 'c', 'd']); r.started = true; let hits = 0;
+  it.each(SEEDS)('traffic never overlaps itself or a closed lane, seed %i', (seed) => {
+    const r = new RaceSim(['a', 'b', 'c', 'd'], 1, seed); r.started = true; let hits = 0;
     for (let i = 0; i < 60 * 100; i++) {
       r.step(1 / 60, go({ steer: Math.sin(i / 90) * 0.4 }));
       for (const c of r.cars) { for (const d of r.cars) if (c !== d && Math.abs(c.s - d.s) < c.hl + d.hl - 0.3 && Math.abs(c.x - d.x) < c.hw + d.hw - 0.1) hits++; for (const o of r.obs) if (o.kind === 'barrier' && Math.abs(o.s - c.s) < c.hl && Math.abs(o.x - c.x) < o.hw + c.hw - 0.3 && c.s > r.player.s - 60) hits++; }

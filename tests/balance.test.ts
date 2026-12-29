@@ -1,6 +1,8 @@
-import { expect, it } from 'vitest'; import { RaceSim } from '../src/race/sim';
-// A steady player (rival-style line choice, always tucking) should beat Relaxed, and have a real fight on Fierce.
-it('difficulty settings are winnable and ordered', () => {
-  const res = [0, 1, 2].map((d) => { const r = new RaceSim(['a', 'b', 'c', 'd'], d) as any; r.started = true; let bails = 0; for (let i = 0; i < 60 * 240 && !r.player.finish; i++) { const p = r.player, inp = r.think({ ...p, skill: 9 }, 1); r.step(1 / 60, { ...inp, push: true, brake: false, slide: inp.slide }); bails += r.ev.filter((e: any) => e.t === 'bail' && e.id === 0).length; } return { d, place: r.place(0), t: +r.player.finish.toFixed(1), bails, rivals: r.sk.slice(1).map((k: any) => Math.round(k.s - 1900)) }; });
-  console.log(JSON.stringify(res)); expect(res[0].place).toBeLessThanOrEqual(2); for (const x of res) expect(x.t).toBeGreaterThan(80);
-});
+import { expect, it } from 'vitest';
+import { RaceSim } from '../src/race/sim';
+// A steady player (rival-style line choice, always tucking). Every race has a different road, so judge the average of several, not one draw.
+const race = (d: number, seed: number) => { const r = new RaceSim(['a', 'b', 'c', 'd'], d, seed) as any; r.started = true; for (let i = 0; i < 60 * 240 && !r.player.finish; i++) { const inp = r.think({ ...r.player, skill: 9 }, 1); r.step(1 / 60, { ...inp, push: true, brake: false }); } return { place: r.place(0) as number, t: r.player.finish as number }; };
+it.each([[0, 1.8], [1, 2.2], [2, 3]])('difficulty %i is winnable on roads of every kind', (d, worst) => {
+  const all = [1, 2, 7, 11, 42].map((s) => race(d, s)), avg = all.reduce((a, x) => a + x.place, 0) / all.length; console.log(d, JSON.stringify(all.map((x) => [x.place, +x.t.toFixed(1)])));
+  expect(avg).toBeLessThanOrEqual(worst); expect(Math.min(...all.map((x) => x.place))).toBe(1); for (const x of all) { expect(x.t).toBeGreaterThan(90); expect(x.t).toBeLessThan(160); }
+}, 20_000);

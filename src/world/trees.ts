@@ -67,9 +67,9 @@ function grow(seed: number, pine = false) {
 export function treeKit(a: Assets, pine = false): TreeKit {
   const cluster = pine ? sprayTex() : clusterTex();
   // Diffuse-only foliage: cheaper on the biggest source of overdraw, and it keeps the deep saturated autumn colour
-  const leaf = patch(new T.MeshLambertMaterial({ map: cluster, alphaTest: 0.5, side: T.DoubleSide, vertexColors: true }), { wind: 0.4, glow: 0.62 });
+  const leaf = patch(new T.MeshLambertMaterial({ map: cluster, alphaTest: 0.5, alphaToCoverage: a.q.msaa > 0, side: T.DoubleSide, vertexColors: true }), { wind: 0.4, glow: 0.62 });
   const bush = (() => { const b = new Batch(), r = rng(5); for (let i = 0; i < 26; i++) { const a = r() * 6.28, d = r() * 0.8, g = new T.PlaneGeometry(1.1, 1.1); const y = 0.25 + r() * 0.75 * (1 - d * 0.6); b.add('l', g, { m: xf(Math.cos(a) * d, y, Math.sin(a) * d, r() * 6.28, (r() - 0.5) * 1.6), color: new T.Color().setScalar(0.45 + y * 0.6) }); } const g = b.merged().get('l')!, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { const v = new T.Vector3(p.getX(i), p.getY(i) + 0.3, p.getZ(i)).normalize(); n.setXYZ(i, v.x, v.y, v.z); } return g; })();
-  return { bark: a.pbr('bark_brown_02', { fx: { macro: 0.3 } }), leaf, variants: pine ? [grow(3, true), grow(17), grow(42, true)] : [grow(3), grow(17), grow(42)], bush, card: cardKit(pine ? 'round' : 'maple') };
+  return { bark: a.pbr('bark_brown_02', { fx: { macro: 0.3 } }), leaf, variants: pine ? [grow(3, true), grow(17), grow(42, true)] : [grow(3), grow(17), grow(42)], bush, card: cardKit(pine ? 'round' : 'maple', a.q.msaa > 0) };
 }
 export const AUTUMN = [0xff8a1a, 0xf76d12, 0xffa325, 0xffbe35, 0xf0560f, 0xffce4a, 0xf98216, 0xe0581a];
 
@@ -94,7 +94,7 @@ export class Grove {
   }
 }
 /** Three crossed cards with a painted silhouette, one unit tall. */
-function cardKit(kind: 'fir' | 'maple' | 'round') {
+function cardKit(kind: 'fir' | 'maple' | 'round', smoothEdge = false) {
   const r = rng(kind === 'fir' ? 3 : 9), hue = kind === 'round' ? 80 : 38;
   const tex = canvasTex(256, 512, (c) => {
     if (kind === 'fir') { c.fillStyle = '#3a2a1c'; c.fillRect(122, 440, 12, 72); for (let y = 18; y < 480; y += 9) { const w = ((y - 10) / 470) * 104; for (let i = 0; i < 26; i++) { const x = (r() - 0.5) * 2 * w, l = 20 + r() * 34 + (Math.abs(x) / 104) * 8; c.fillStyle = `hsl(${95 + r() * 30},26%,${l}%)`; c.beginPath(); c.moveTo(128 + x * 0.8, y - 9); c.lineTo(128 + x * 1.12, y + 13 + r() * 7); c.lineTo(128 + x * 0.6, y + 8); c.fill(); } } }
@@ -102,12 +102,12 @@ function cardKit(kind: 'fir' | 'maple' | 'round') {
   });
   const b = new Batch(); for (let i = 0; i < 3; i++) { const g = new T.PlaneGeometry(kind === 'fir' ? 0.46 : 0.95, 1).translate(0, 0.5, 0); b.add('q', g, { m: xf(0, 0, 0, (i * Math.PI) / 3) }); }
   const g = b.merged().get('q')!, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { const v = new T.Vector3(p.getX(i) * 2.2, 0.35, p.getZ(i) * 2.2).normalize(); n.setXYZ(i, v.x, v.y, v.z); }
-  const mat = patch(new T.MeshStandardMaterial({ map: tex, alphaTest: 0.45, side: T.DoubleSide, roughness: 1, envMapIntensity: 0.45 }), { glow: kind === 'fir' ? 0.04 : 0.1 });
+  const mat = patch(new T.MeshStandardMaterial({ map: tex, alphaTest: 0.45, alphaToCoverage: smoothEdge, side: T.DoubleSide, roughness: 1, envMapIntensity: 0.45 }), { glow: kind === 'fir' ? 0.04 : 0.1 });
   return { geo: g, mat };
 }
 /** Distant trees as cards. */
-export function farTrees(kind: 'fir' | 'maple' | 'round', items: { x: number; y: number; z: number; s: number; c: T.Color }[]) {
-  const { geo, mat } = cardKit(kind), r = rng(4);
+export function farTrees(kind: 'fir' | 'maple' | 'round', items: { x: number; y: number; z: number; s: number; c: T.Color }[], smoothEdge = false) {
+  const { geo, mat } = cardKit(kind, smoothEdge), r = rng(4);
   const m = new T.InstancedMesh(geo, mat, items.length), M = new T.Matrix4(), q = new T.Quaternion(), Y = new T.Vector3(0, 1, 0);
   items.forEach((t, i) => { M.compose(new T.Vector3(t.x, t.y - 0.3, t.z), q.setFromAxisAngle(Y, r() * 6.28), new T.Vector3(t.s, t.s * (0.85 + r() * 0.3), t.s)); m.setMatrixAt(i, M); m.setColorAt(i, t.c); });
   m.computeBoundingSphere(); m.castShadow = false; m.receiveShadow = false; return m;

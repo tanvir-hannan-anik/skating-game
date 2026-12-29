@@ -87,7 +87,7 @@ function onRoom(e: RoomEvent) {
   }
 }
 const waiting = (r: RoomView) => { const l = r.members.filter((m) => !m.out && !m.loaded).map((m) => m.name); ui.status(l.length ? `Waiting for ${l.join(', ')}` : ''); };
-const results = (r: RoomView) => { shown = true; ui.hud(null); ui.over(finish(r, room!.you, () => room?.send({ t: 'again' }), () => void leave())); };
+const results = (r: RoomView) => { shown = true; ui.hud(null); ui.over(finish(r, room!.you, () => room?.send({ t: 'again' }), () => void leave(), () => race?.nextMove())); };
 const toLobby = () => guard(async () => { if (busy) return; stop(); if (race) { race.restart(0); race.phase = 'attract'; } openLobby(); });
 const startRound = (r: RoomView) => guard(async () => {
   const c = room; if (!c) return; while (busy) await new Promise((k) => setTimeout(k, 150)); shown = false; const list = r.members.filter((m) => !m.out).sort((a, b) => (a.slot === c.you ? -1 : b.slot === c.you ? 1 : a.slot - b.slot)), grid: Grid = { crew: list.map((m) => wear(isRider(m.rider) ? m.rider : 'kai', m.outfit)), names: list.map((m) => m.name), slots: list.map((m) => m.slot), season: r.season, tune: r.tune }; c.tracks.clear(); ui.closeOver();
@@ -103,11 +103,11 @@ const onRace: NonNullable<RaceMode['onEvent']> = (e) => {
   if (e.t === 'count') ui.count(e.n > 0 ? String(e.n) : 'Go'); else if (e.t === 'near' || e.t === 'trick' || e.t === 'slide') ui.toast(e.text, `+${e.pts}`);
   else if (e.t === 'pass') ui.toast(`Past ${race.sim.sk[e.who].name}`, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true);
   else if (e.t === 'finish' && e.id === 0) { if (net) { net.room.send({ t: 'fin', round, time: Math.round(race.sim.player.finish * 1000), coins: race.sim.player.coins }); ui.toast('Finished'); } else ui.toast(e.place === 1 ? 'You won' : places[e.place] ?? 'Finished'); }
-  else if (e.t === 'done') { snd.quiet(); if (net) { if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }); }
+  else if (e.t === 'done') { snd.quiet(); if (net) { if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }, () => race?.nextMove()); }
 };
 const onPark: NonNullable<ParkMode['onEvent']> = (e) => {
   if (playing !== 'park') return; if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true); else if (e.t === 'combo' && e.mult > 1) ui.toast(n0(e.pts), `${e.mult} trick combo`);
-  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); ui.results('park', 'Time up', [['Best combo', n0(p.best)]], p.score, {}); }, 1800);
+  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); ui.hud(null); ui.results('park', 'Time up', [['Best combo', n0(p.best)]], p.score, {}, () => park?.nextMove()); }, 3600);
 };
 function frame(dt: number) {
   input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0;
@@ -122,9 +122,10 @@ void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
   ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);
   if (conf) { site = cleanSettings(conf.settings); mergeOutfits(conf.outfits ?? []); } ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
-  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; ui.set.fit = myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame;
+  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; ui.set.fit = myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };
   // an invite link joins the room straight away; the world loads behind it
   const code = new URLSearchParams(location.search).get('room')?.toUpperCase(); if (code && site.multiplayer && /^[A-Z0-9]{5}$/.test(code)) { connect(code); for (let i = 0; i < 30 && room && !room.room; i++) await new Promise((r) => setTimeout(r, 100)); const r = room?.room?.season; if (r) ui.set.season = r; }
   await load('race'); engine.start(); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
+  if (sessionStorage.getItem('ember.lowered')) { sessionStorage.removeItem('ember.lowered'); if (!room) ui.ask('Graphics lowered', 'Your device ran out of graphics memory at the last setting, so the game stepped down one level. You can change it in Settings.', 'OK', () => {}); }
 });
 (window as any).__ember = { get engine() { return engine; }, get race() { return race; }, get park() { return park; }, get room() { return room; }, input };

@@ -5,16 +5,16 @@ import { pack, Track } from '../src/race/net';
 import { RaceSim, type SkInput } from '../src/race/sim';
 import { mergeOutfits, MODELS, outfit, outfits, wear } from '../src/skater/wardrobe';
 const go: SkInput = { steer: 0, push: true, brake: false, jump: false, slide: false, trick: false };
-const online = (slots: number[]) => { const r = new RaceSim(slots.map((s) => 'p' + s), 0, 7, { grid: slots }); r.started = true; return r; };
+const online = (slots: number[], seed = 7) => { const r = new RaceSim(slots.map((s) => 'p' + s), 0, seed, { grid: slots }); r.started = true; return r; };
 describe('online traffic', () => {
   it('is identical for every player at the same clock, wherever they are', () => {
     const a = online([0, 1]), b = online([1, 0]); let met = 0;
     for (let i = 0; i < 60 * 70; i++) { a.step(1 / 60, go); b.step(1 / 60, { ...go, push: i % 200 < 110 }); b.time = a.time; if (i % 30) continue; for (const c of a.cars) for (const d of b.cars) if (c.dir === d.dir && c.kind === d.kind && Math.abs(c.s - d.s) < 20 && Math.abs(c.s - a.player.s) < 250 && Math.abs(d.s - b.player.s) < 250) { met++; expect(Math.abs(c.s - d.s)).toBeLessThan(0.5); expect(Math.abs(c.x - d.x)).toBeLessThan(0.2); } }
     expect(met).toBeGreaterThan(100);
   });
-  it('never drives through a closed lane or another car, and moves smoothly', () => {
-    const r = online([0, 1]); let hits = 0, jump = 0; const px = new Map<object, [number, number]>();
-    for (let i = 0; i < 60 * 95; i++) { r.step(1 / 60, go); r.player.safe = 9; for (const c of r.cars) { const w = px.get(c); if (w && Math.abs(c.s - w[0]) < 2) jump = Math.max(jump, Math.abs(c.x - w[1])); px.set(c, [c.s, c.x]); for (const o of r.obs) if (o.kind === 'barrier' && Math.abs(o.s - c.s) < c.hl && Math.abs(o.x - c.x) < o.hw + c.hw - 0.25) hits++; for (const d of r.cars) if (c !== d && Math.abs(c.s - d.s) < c.hl + d.hl - 0.3 && Math.abs(c.x - d.x) < c.hw + d.hw - 0.1) hits++; } }
+  it.each([7, 1, 23, 99, 1234, 777777])('never drives through a closed lane or another car, and moves smoothly, seed %i', (seed) => {
+    const r = online([0, 1], seed); let hits = 0, jump = 0; const px = new Map<object, [number, number]>();
+    for (let i = 0; i < 60 * 110; i++) { r.step(1 / 60, go); r.player.safe = 9; for (const c of r.cars) { const w = px.get(c); if (w && Math.abs(c.s - w[0]) < 2) jump = Math.max(jump, Math.abs(c.x - w[1])); px.set(c, [c.s, c.x]); for (const o of r.obs) if (o.kind === 'barrier' && Math.abs(o.s - c.s) < c.hl && Math.abs(o.x - c.x) < o.hw + c.hw - 0.25) hits++; for (const d of r.cars) if (c !== d && Math.abs(c.s - d.s) < c.hl + d.hl - 0.3 && Math.abs(c.x - d.x) < c.hw + d.hw - 0.1) hits++; } }
     expect(hits).toBe(0); expect(jump).toBeLessThan(0.09);
   });
 });

@@ -2,19 +2,21 @@ import { clamp, fbm, lerp, noise2, smooth } from '../core/noise';
 
 /** The race route, described in track space: s = distance along the road, t = metres right of centre. */
 export const ROAD_HALF = 7.5, WALK = 10.6, CURB = 0.15;
-export const START = 30, BRIDGE0 = 1560, BRIDGE1 = 1960, FINISH = 1900, LENGTH = 2160;
-export const CITY = 300;
+export const START = 30, BRIDGE0 = 1980, BRIDGE1 = 2400, FINISH = 2320, LENGTH = 2580;
+export const CITY = 300, TOWN0 = 1020, TOWN1 = 1400;
+/** Where the bends straighten out and the hill ends, just short of the bridge. */
+const CALM0 = BRIDGE0 - 180, CALM1 = BRIDGE0 - 30, HILL = BRIDGE0 - 40;
 export const LANES = [-5.5, -1.95, 1.95, 5.5];
 const DS = 2, N = LENGTH / DS + 60, S0 = -60;
 
 const headingAt = (s: number) => {
-  const w = smooth(40, 240, s) * (1 - smooth(1380, 1540, s));
+  const w = smooth(40, 240, s) * (1 - smooth(CALM0, CALM1, s));
   return w * (0.62 * Math.sin(s / 150) + 0.3 * Math.sin(s / 71 + 1.3));
 };
 const elevAt = (s: number) => {
-  const w = smooth(60, 200, s) * (1 - smooth(1380, 1520, s));
-  const k = clamp(s / 1520);
-  return lerp(66, 19, k * k * (3 - 2 * k) * 0.55 + k * 0.45) + w * 1.7 * Math.sin(s / 88) + 2.2 * Math.sin(Math.PI * clamp((s - BRIDGE0) / (BRIDGE1 - BRIDGE0)));
+  const w = smooth(60, 200, s) * (1 - smooth(CALM0, HILL, s));
+  const k = clamp(s / HILL);
+  return lerp(79, 19, k * k * (3 - 2 * k) * 0.55 + k * 0.45) + w * 1.7 * Math.sin(s / 88) + 2.2 * Math.sin(Math.PI * clamp((s - BRIDGE0) / (BRIDGE1 - BRIDGE0)));
 };
 const X = new Float64Array(N + 1), Z = new Float64Array(N + 1);
 {
@@ -41,9 +43,9 @@ export function place<T extends P3>(s: number, t: number, h: number, out: T): T 
 /** where the distant landmark bridge leaves the near shore */
 export const HEAD = { x: 330, z: -1010 };
 export type Zone = 'city' | 'forest' | 'town' | 'bridge';
-export const zoneAt = (s: number): Zone => (s < CITY ? 'city' : s < 1020 ? 'forest' : s < 1400 ? 'town' : s < BRIDGE0 - 10 ? 'forest' : s < BRIDGE1 + 10 ? 'bridge' : 'town');
+export const zoneAt = (s: number): Zone => (s < CITY ? 'city' : s < TOWN0 ? 'forest' : s < TOWN1 ? 'town' : s < BRIDGE0 - 10 ? 'forest' : s < BRIDGE1 + 10 ? 'bridge' : 'town');
 /** 0..1 how built-up the surroundings are (smooth, for terrain). */
-export const urban = (s: number) => Math.max(1 - smooth(CITY - 10, CITY + 80, s), smooth(960, 1050, s) * (1 - smooth(1370, 1450, s)), smooth(1960, 2020, s));
+export const urban = (s: number) => Math.max(1 - smooth(CITY - 10, CITY + 80, s), smooth(TOWN0 - 60, TOWN0 + 30, s) * (1 - smooth(TOWN1 - 30, TOWN1 + 50, s)), smooth(BRIDGE1, BRIDGE1 + 60, s));
 export const hasWalk = (s: number) => { const z = zoneAt(s); return z === 'city' || z === 'town'; };
 
 /** Terrain height relative to the road centre, for |t| beyond the paved width. */

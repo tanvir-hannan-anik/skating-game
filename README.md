@@ -60,7 +60,7 @@ GLSL leaves some maths undefined (`pow` of a negative number, `normalize` of a z
 
 ## Background downloads
 
-`tools/pwa.ts` writes `pack.json` (every file with its size and hash) and `sw.js` after a build. `src/core/pack.ts` then fetches what the player will need next, one small file at a time: everything on Wi-Fi, about 9 MB on metered or unknown phone connections, nothing with data saver or 2G. Players can switch it off in Settings. Files are replaced by hash, so a deploy never leaves old art behind, and the game opens offline.
+`tools/pwa.ts` writes `pack.json` (every file with its size and hash) and `sw.js` after a build. `src/core/pack.ts` then fetches the whole game (about 21 MB, 33 MB with the open city), only while the player is in a menu and never during a run. With data saver or 2G it asks first. The Downloads section in the menu (`src/ui/downloads.ts`) shows progress for each part and can pause it; before the first run it offers to wait. Files are replaced by hash, so a deploy never leaves old art behind, and the game opens offline.
 
 ## Races
 
@@ -79,6 +79,10 @@ Three tabs: character and hair, outfit and colours, board. Six riders with four 
 Metal rails stop riders who roll into them from the side (`ParkWorld.bar`); they are kept out of the ground mesh so that wheels never land on one by accident.
 
 `src/park/sites.ts` lists them, `layout.ts` builds each one's ramps, collision and grind lines, `scenery.ts` its surroundings. In the air riders square up to the landing by themselves; a rough landing or a knock is a stumble (`save`), and only an upside-down board, a huge drop or a full-speed wall is a fall.
+
+## Leaderboard
+
+Every finished race and stadium run, solo or online, is posted by itself (`src/board.ts`). Players without a name get a numbered one that stays on the device. A run that cannot be sent is kept in local storage and goes up later.
 
 ## Leaderboard pictures
 

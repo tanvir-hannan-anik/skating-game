@@ -1,5 +1,5 @@
 import { cleanAvatar, FACE_MAX, FACE_PX } from '../shared/avatar';
-/** Name and picture, both optional, kept on this device. They leave it only when the player posts a score or joins a room. */
+/** Name and picture, both optional, kept on this device. They leave it when a finished run goes to the leaderboard or the player joins a room. */
 const NAME = 'ember.name', FACE = 'ember.face', MET = 'ember.hello';
 export const profile = () => ({ name: localStorage.getItem(NAME) ?? '', face: cleanAvatar(localStorage.getItem(FACE)) });
 export function saveProfile(name: string, face: string | null) { const n = [...name.trim()].slice(0, 16).join(''); n ? localStorage.setItem(NAME, n) : localStorage.removeItem(NAME); face ? localStorage.setItem(FACE, face) : localStorage.removeItem(FACE); }

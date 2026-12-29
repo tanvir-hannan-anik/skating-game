@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanPrices, cleanSale, NO_SALE, quote, saleOn } from '../shared/prices';
 import { cleanSettings } from '../shared/settings';
-import { plan, rank } from '../src/core/pack';
+import { keyOf, lanes, parts, rank, wanted, type File } from '../src/core/pack';
 import { buy, coins, deckItem, earn, fabricItem, fitItem, has, keepWorn, riderItem, setPrices, unpaid } from '../src/shop';
 import { wear } from '../src/skater/wardrobe';
 import { PLAIN } from '../src/skater/wardrobe-items';
@@ -18,6 +18,7 @@ describe('admin prices', () => {
 });
 describe('background downloads', () => {
   const now = { road: 'coast' as const, season: 'clear' as const, rider: wear('kai') };
-  it('respects data saver and slow or metered links', () => { expect(plan({ saveData: true, type: 'wifi' }, true)).toBeNull(); expect(plan({ effectiveType: 'slow-2g' }, true)).toBeNull(); expect(plan({ type: 'cellular', effectiveType: '4g' }, true)!.most).toBeLessThan(1e7); expect(plan(undefined, true)!.lanes).toBe(1); expect(plan({ type: 'wifi', effectiveType: '4g' }, true)!.most).toBeGreaterThan(1e8); });
+  it('waits for a word from the player on data saver and very slow links, otherwise fetches everything', () => { expect(lanes({ saveData: true }, true)).toBe(0); expect(lanes({ effectiveType: 'slow-2g' }, true)).toBe(0); expect(lanes({ effectiveType: '3g' }, true)).toBe(1); expect(lanes(undefined, true)).toBe(2); expect(lanes({ effectiveType: '4g' }, false)).toBe(3); });
+  it('leaves out admin pages and the closed city, and adds up each part', () => { const l: File[] = [['/js/index-a.js', 5, 'a'], ['/js/admin-b.js', 7, 'b'], ['/assets/char/kai-sunline.chr', 10, 'c'], ['/assets/char/street-cop.chr', 20, 'd'], ['/assets/city/props.bin', 30, 'e'], ['/assets/tex/x.webp', 40, 'f']]; expect(wanted(l, false).map((f) => f[1])).toEqual([5, 10, 40]); const p = parts(wanted(l, true), new Set([keyOf(l[2]), keyOf(l[4])])); expect(p.map((x) => [x.name, x.got, x.all])).toEqual([['Game and menus', 0, 5], ['Riders and outfits', 10, 10], ['Roads and stadiums', 0, 40], ['Neon Run', 30, 50]]); });
   it('wants the current road and rider first', () => { expect(rank('/assets/sky/coast-rain.webp', now)).toBeLessThan(rank('/assets/sky/rain.webp', now)); expect(rank('/assets/char/kai-sunline.chr', now)).toBeLessThan(rank('/assets/char/kai-meadow.chr', now)); expect(rank('/assets/char/kai-meadow.chr', now)).toBeLessThan(rank('/assets/char/rin-daisy.chr', now)); expect(rank('/assets/tex/brick_4_diff.webp', now)).toBeGreaterThan(2); });
 });

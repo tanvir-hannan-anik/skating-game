@@ -18,7 +18,7 @@ export interface Pose {
   /** off the board and celebrating: which move, and how long it has been going on (seconds) */ party?: { move: number; t: number } | null;
 }
 /** A whole-body pose in the rider's own frame (+Z forward, +X left, metres). Rotations are yaw, pitch, roll; hands and feet are places to reach. `w` blends from riding. */
-export interface Free { w?: number; hip: number[]; hipR: number[]; chest: number[]; head: number[]; L: number[]; R: number[]; /** ankle x, y, z, then foot yaw and pitch */ fl: number[]; fr: number[]; knee?: number[]; elbow?: number[]; /** board: x, y, z, yaw, pitch, roll; null hides it */ board?: number[] | null }
+export interface Free { w?: number; hip: number[]; hipR: number[]; chest: number[]; head: number[]; L: number[]; R: number[]; /** ankle x, y, z, then foot yaw and pitch */ fl: number[]; fr: number[]; knee?: number[]; elbow?: number[]; /** board: x, y, z, yaw, pitch, roll; null hides it */ board?: number[] | null; /** the board is held against the chest in the right arm, whatever the rest of the body does */ carry?: boolean }
 export const restPose = (): Pose => ({ speed: 0, steer: 0, lean: 0, crouch: 0.1, pushT: -1, air: false, airT: 0, vy: 0, flipT: -1, shuvT: -1, grab: false, grind: false, boardYaw: 0, slide: 0, bailT: -1, fakie: false, landT: 9 });
 
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), D2R = Math.PI / 180;
@@ -90,6 +90,13 @@ export class SkaterRig {
     const mid = A.clone().addScaledVector(d, l1 * c).addScaledVector(pr, l1 * k), e = A.clone().addScaledVector(d, dist), q = new T.Quaternion();
     this.set(a, basis(mid.clone().sub(A), pr, q).multiply(this.bind[a]).clone()); this.set(b, basis(e.sub(mid), pr, q).multiply(this.bind[b]).clone()); this.fk(end);
   }
+
+  /** Where a joint is in the world after the last update. `off` is a step from it in the joint's own frame. */
+  point(n: string, off?: T.Vector3) { const b = this.b[n], p = b.P.clone(); if (off) p.add(off.clone().applyQuaternion(b.R)); this.root.updateMatrixWorld(); return this.body.localToWorld(p); }
+  /** Put a hand on a place in the world once everything else is posed, so that two people can really hold on to each other. */
+  reach(side: 'L' | 'R', at: T.Vector3, w = 1, elbow?: number[]) { if (w <= 0) return; this.root.updateMatrixWorld(); const to = this.body.worldToLocal(at.clone()), k = side === 'L' ? 1 : -1; this.fk(`${side}_shoulder`); this.fk(`${side}_arm`); this.fk(`${side}_fore`); const now = this.fk(`${side}_hand`).P.clone().lerp(to, w), e = elbow ?? [0.7, -0.5, -0.5]; this.limb(`${side}_arm`, `${side}_fore`, now, V(e[0] * k, e[1], e[2]).applyQuaternion(this.b.upperChest.R), `${side}_hand`); this.set(`${side}_hand`, this.b[`${side}_fore`].R.clone()); }
+  /** Board upright against the ribs, picture outwards, the right hand round its lower edge. */
+  private carry() { const c = this.b.upperChest, bg = this.board.g, q = c.R.clone().multiply(rot(Yv, -0.12)).multiply(rot(Zv, 0.1)).multiply(rot(X, -Math.PI / 2)); bg.visible = true; bg.quaternion.copy(q); bg.position.copy(V(-0.2, -0.17, 0.235).applyQuaternion(c.R).add(c.P)); const grip = V(-0.125, 0.02, -0.17).applyQuaternion(q).add(bg.position); this.fk('R_shoulder'); this.limb('R_arm', 'R_fore', grip, V(-0.9, -0.35, -0.5).applyQuaternion(c.R), 'R_hand'); this.set('R_hand', this.b.R_fore.R.clone()); }
 
   /** The current celebration pose; remembers the previous move so changes flow into each other. */
   private party(p: Pose, dt: number) {
@@ -209,6 +216,7 @@ export class SkaterRig {
       const c = p.clip, k = this.take, w = c.w, tall = this.b.hips.P0.y; if (c.legs !== false) { const to = V(k.hip.x * tall, tall * (1 + k.hip.y), k.hip.z * tall); hp.P.lerp(to, w); hp.bone.position.copy(hp.P); }
       for (const n of CLIP_ORDER) { if ((c.legs === false && /hips|thigh|calf|foot/.test(n)) || (c.hands === false && /arm|fore|hand|shoulder/.test(n))) { if (n !== 'hips') this.set(n, this.b[n].R.clone()); continue; } const r = this.b[n].R.clone().slerp(k.rot[n], w); if (n === 'hips') { hp.R.copy(r); hp.bone.quaternion.copy(r); } else this.set(n, r); } if (this.b.jaw) this.set('jaw', this.b.head.R.clone().multiply(rot(X, 0.24 * (p.talk ?? 0))));
     }
+    if (F?.carry) this.carry();
     // --- hair and cloth feel the apparent wind
     this.gust.value = damp(this.gust.value, clamp(p.speed / 22 + (p.air ? 0.2 : 0)), 4, dt); const w = V(0, p.air ? -p.vy * 0.5 : 0, -(p.fakie ? -1 : 1) * Math.max(p.speed, 0)).applyQuaternion(this.root.quaternion); w.x += 0.9 + Math.sin(t * 0.7) * 0.6; const hd = this.b.head; this.hair.update(dt, hd.P, hd.R, this.root.quaternion, w, t);
     if (this.trail) { const q = this.root.parent; if (q && this.trail.mesh.parent !== q) q.add(this.trail.mesh); this.trail.update(dt, this.root, p.speed, !bail && !p.party && !p.show && this.root.visible); }

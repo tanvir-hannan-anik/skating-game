@@ -30,6 +30,10 @@ Standard, High and Ultra are fixed presets in `src/core/quality.ts`; phones and 
 
 Riders carry their own light and are shown in fixed on-screen colours: `src/core/display.ts` inverts exposure, tone mapping and the season's grade into a small lookup table, so a face looks the same at every level, in every weather and stadium. Levels change resolution, shadows and scenery, never the rider.
 
+## Music
+
+`shared/music.ts` lists the songs in `public/assets/music` with their licences (credits in `public/licences.txt`; CC BY songs must stay credited there). `src/core/music.ts` plays them behind every mode. The admin page "Music" switches music and the players' song list on or off, hides songs and uploads new ones; uploads live in the `SongBox` Durable Object (`worker/songs.ts`) and are served from `/api/song/<id>`. Songs are left out of the offline pack.
+
 ## Neon Run (open city)
 
 `src/city`, off until the admin switches on "Neon Run, the open city" in the settings (`Settings.city`). `grid.ts` makes every block from its coordinates alone, so the city has no end and needs no storage. `sim.ts` is the ride, traffic, signals, crashes and the two revives (`REVIVES`, 30 and 60 coins; the third crash ends the run). `cycle.ts` is the clock and the weather: one looping list of keyframes, everything blended. `air.ts` turns it into sky, sun, fog and wetness and holds `CITY`/`lit()`, which computes street lamps, shop glow, lightning and police lights inside every material from the street grid instead of using real lights. `kit.ts` has the shapes and shaders, `town.ts` refills a fixed set of instanced meshes around the camera. `people.ts` has the crew and their poses, `film.ts` the opening and the arrest. A run gives the player a random member of the crew. To try it without the admin switch: `/dev.html?m=city&t=standard&h=165` (`h` is the second in the weather loop).

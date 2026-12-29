@@ -4,8 +4,8 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RaceRoom" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RaceRoom"] }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RaceRoom" }, { "name": "SONGS", "class_name": "SongBox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RaceRoom"] }, { "tag": "v2", "new_sqlite_classes": ["SongBox"] }],
   "ratelimits": [
     { "name": "POSTS", "namespace_id": "4207", "simple": { "limit": 6, "period": 60 } },
     { "name": "LOGINS", "namespace_id": "4208", "simple": { "limit": 8, "period": 60 } },

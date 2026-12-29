@@ -70,10 +70,10 @@ export class Sound {
   /** ratchet of a handcuff */ cuff() { for (let i = 0; i < 4; i++) setTimeout(() => this.hit(0.03, 4200 + i * 300, 0.5, 'bandpass', 4), i * 38); this.tone(2300, 0.09, 0.05, 0.16, 'triangle', 1700); }
   /** car door */ door(shut = true) { this.hit(0.05, 2400, 0.35); if (shut) { this.hit(0.16, 140, 2.2, 'lowpass'); this.hit(0.07, 620, 0.7); } }
   thunder() { if (!this.c) return; this.hit(0.5, 1800, 0.9, 'lowpass'); setTimeout(() => { this.hit(3.4, 150, 3.2, 'lowpass', 0.4); this.hit(2.2, 420, 0.8, 'lowpass', 0.3); }, 350); }
-  private hum?: { g: GainNode; f: BiquadFilterNode }; private beatAt = 0; private step = 0;
+  private hum?: { g: GainNode; f: BiquadFilterNode }; private beatAt = 0; private step = 0; /** real music is playing, so the synth pulse stays out of the way */ song = false;
   /** The city's own noise and a quiet synth pulse under it. `music` 0 switches the pulse off. */
   street(noise: number, music: number) {
-    const c = this.c; if (!c) return; this.hum ??= this.loop('lowpass', 210, 0.3); this.hum.g.gain.setTargetAtTime(noise * 0.16, c.currentTime, 0.4); if (music <= 0) { this.beatAt = 0; return; } const T = 60 / 104 / 4; if (this.beatAt < c.currentTime) { this.beatAt = c.currentTime + 0.05; }
+    const c = this.c; if (!c) return; this.hum ??= this.loop('lowpass', 210, 0.3); this.hum.g.gain.setTargetAtTime(noise * 0.16, c.currentTime, 0.4); if (music <= 0 || this.song) { this.beatAt = 0; return; } const T = 60 / 104 / 4; if (this.beatAt < c.currentTime) { this.beatAt = c.currentTime + 0.05; }
     while (this.beatAt < c.currentTime + 0.25) { const n = this.step++, at = this.beatAt - c.currentTime, bar = Math.floor(n / 16) % 8, root = [55, 55, 43.65, 43.65, 65.41, 65.41, 49, 49][bar]; if (n % 2 === 0) this.tone(root * (n % 8 === 6 ? 2 : 1), T * 1.7, 0.075 * music, at, 'sawtooth'); if (n % 8 === 0) this.tone(118, 0.16, 0.26 * music, at, 'sine', 42); if (bar % 2 && n % 3 === 0) this.tone(root * [8, 12, 9.52, 16][n % 4], 0.22, 0.022 * music, at, 'triangle'); this.beatAt += T; }
   }
   /** Stop everything that belongs to the city. */ hush() { this.siren(0); this.street(0, 0); }

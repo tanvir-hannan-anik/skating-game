@@ -26,7 +26,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Voices were generated with Kokoro-82M (Apache-2.0), https://huggingface.co/hexgrad/Kokoro-82M
+Voices are synthetic: spoken by Chatterbox Turbo (Resemble AI, MIT), https://huggingface.co/ResembleAI/chatterbox-turbo, from reference voices made with Kokoro-82M (Apache-2.0), https://huggingface.co/hexgrad/Kokoro-82M
 Textures: Poly Haven (CC0). Riders of the other modes: VRoid sample models (CC0).
 
 Recorded movement in the open city's films: Microsoft Rocketbox (MIT, as above).

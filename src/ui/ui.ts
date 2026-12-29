@@ -11,6 +11,8 @@ import type { RoadId } from '../../shared/settings';
 import { saleOn } from '../../shared/prices';
 import { ROADS } from '../race/roads';
 import { pack } from '../core/pack';
+import { CityMap } from './citymap';
+import type { CitySim } from '../city/sim';
 import { SITES, siteOf, type SiteId } from '../park/sites';
 import { greet, met, profile } from '../profile';
 import { purse } from './closet';
@@ -109,7 +111,7 @@ export class UI {
     const h = (this.h = { place: el('span'), of: el('sup'), time: el('div', { class: 'mid' }), gap: el('div', { class: 'sub' }), speed: el('span'), coins: el('span'), style: el('div', { class: 'sub' }), score: el('div', { class: 'big' }), combo: el('div', { class: 'combo' }), toasts: el('div', { class: 'toasts', 'aria-live': 'polite' }) }), pause = el('button', { class: 'icon', 'aria-label': 'Pause', svg: PAUSE, onclick: () => this.hooks.pause() });
     const sp = el('div', { class: 'bl' }, el('div', { class: 'big' }, h.speed, el('span', { class: 'unit' }, 'km/h')));
     this.hudEl = mode === 'race' ? el('div', { class: 'hud race' }, el('div', { class: 'tl' }, el('div', { class: 'big' }, h.place, h.of), h.gap), el('div', { class: 'tc' }, h.time), el('div', { class: 'tr' }, pause, this.map()), sp, el('div', { class: 'br' }, el('div', { class: 'mid' }, el('i', { class: 'coin' }), h.coins), h.style), h.toasts)
-      : mode === 'city' ? el('div', { class: 'hud city' }, el('div', { class: 'tl' }, h.score, h.style), el('div', { class: 'tc' }, h.time, h.gap), el('div', { class: 'tr' }, pause), sp, el('div', { class: 'br' }, el('div', { class: 'mid' }, el('i', { class: 'coin' }), h.coins), h.place), h.toasts)
+      : mode === 'city' ? el('div', { class: 'hud city' }, el('div', { class: 'tl' }, h.score, h.style), el('div', { class: 'tc' }, h.time, h.gap), el('div', { class: 'tr' }, pause, (this.cmap = new CityMap(isTouch() ? 132 : 190)).e), sp, el('div', { class: 'br' }, el('div', { class: 'mid' }, el('i', { class: 'coin' }), h.coins), h.place), h.toasts)
       : el('div', { class: 'hud park' }, el('div', { class: 'tl' }, h.score, h.style), timed && el('div', { class: 'tc' }, h.time), el('div', { class: 'tr' }, pause), sp, h.combo, h.toasts); root.prepend(this.hudEl); this.touchPad(mode);
   }
   private map() {
@@ -120,6 +122,7 @@ export class UI {
   private tx(k: string, v: string) { const e = this.h[k]; if (e && e.textContent !== v) e.textContent = v; }
   race(d: { place: number; n: number; time: number; v: number; coins: number; style: number; gap: string; bend: boolean; s: number[] }) { this.tx('place', String(d.place)); this.tx('of', ord(d.place)); this.tx('time', clock(d.time)); this.tx('speed', String(Math.round(d.v * 3.6))); this.tx('coins', String(d.coins)); this.tx('style', `${nf(d.style)} style`); this.tx('gap', d.gap); if (d.bend && this.hints < 2 && performance.now() - this.hintAt > 9000) { this.hints++; this.hintAt = performance.now(); this.toast(document.body.classList.contains('istouch') ? 'Hold Slide' : 'Hold Shift', 'to slide through the bend'); } d.s.forEach((s, i) => { const [x, y] = this.mapAt!(s), c = this.mapDots[i]; c?.setAttribute('cx', x.toFixed(1)); c?.setAttribute('cy', y.toFixed(1)); }); }
   park(d: { score: number; time: number; v: number; combo: string[]; pts: number }) { this.tx('score', nf(d.score)); this.tx('style', `Best ${nf(best('park'))}`); this.tx('time', clock(d.time)); this.h.time.classList.toggle('low', d.time < 10); this.tx('speed', String(Math.round(d.v * 3.6))); const t = d.pts ? `${nf(d.pts)} × ${Math.min(d.combo.length, 12)}` : ''; if (this.h.combo.dataset.t !== t) { this.h.combo.dataset.t = t; this.h.combo.replaceChildren(...(t ? [el('b', {}, t), el('span', {}, d.combo.slice(-4).join(' + '))] : [])); } }
+  private cmap?: CityMap; drawMap(s: CitySim, t: number) { if (this.cmap?.e.isConnected) this.cmap.draw(s, t); }
   city(d: { score: number; dist: number; v: number; coins: number; clock: string; sky: string; lives: number }) { this.tx('score', nf(d.score)); this.tx('style', `${nf(d.dist)} m`); this.tx('time', d.clock); this.tx('gap', d.sky); this.tx('speed', String(Math.round(d.v * 3.6))); this.tx('coins', nf(d.coins)); this.tx('place', d.lives === 1 ? '1 revive left' : d.lives ? `${d.lives} revives left` : 'Last chance'); }
   private filmEl?: HTMLElement; private capEl?: HTMLElement; private fadeEl?: HTMLElement;
   /** Black bars, subtitles and a skip button while a film plays. */

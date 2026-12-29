@@ -67,6 +67,8 @@ export class Sound {
   siren(k: number) {
     const c = this.c; if (!c) return; if (!this.wail) { if (k <= 0) return; const o = c.createOscillator(), l = c.createOscillator(), m = c.createGain(), g = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 900; l.frequency.value = 0.42; m.gain.value = 360; l.connect(m).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 0.8; g.gain.value = 0; o.connect(f).connect(g).connect(this.out); o.start(); l.start(); this.wail = { g, o, l }; } this.wail.g.gain.setTargetAtTime(k * k * 0.13, c.currentTime, 0.15);
   }
+  /** ratchet of a handcuff */ cuff() { for (let i = 0; i < 4; i++) setTimeout(() => this.hit(0.03, 4200 + i * 300, 0.5, 'bandpass', 4), i * 38); this.tone(2300, 0.09, 0.05, 0.16, 'triangle', 1700); }
+  /** car door */ door(shut = true) { this.hit(0.05, 2400, 0.35); if (shut) { this.hit(0.16, 140, 2.2, 'lowpass'); this.hit(0.07, 620, 0.7); } }
   thunder() { if (!this.c) return; this.hit(0.5, 1800, 0.9, 'lowpass'); setTimeout(() => { this.hit(3.4, 150, 3.2, 'lowpass', 0.4); this.hit(2.2, 420, 0.8, 'lowpass', 0.3); }, 350); }
   private hum?: { g: GainNode; f: BiquadFilterNode }; private beatAt = 0; private step = 0;
   /** The city's own noise and a quiet synth pulse under it. `music` 0 switches the pulse off. */

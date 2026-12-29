@@ -9,6 +9,7 @@ import type { Gfx } from './core/quality';
 import { SEASONS, type Season } from './core/weather';
 import type { CityMode, CityOut } from './city/mode';
 import { REVIVES } from './city/sim';
+import { Police } from './city/police';
 import { ParkMode } from './park/mode';
 import { RaceMode } from './race/mode';
 import { RoomClient, type RoomEvent } from './race/net';
@@ -128,7 +129,7 @@ let quick = false; const hourOf = (t: number) => { const m = Math.round(((16.5 *
 const onCity = (e: CityOut) => {
   if (playing !== 'city' || !city) return; const c = city, s = c.sim;
   if (e.t === 'film') { ui.film(e.on); if (e.on) ui.hud(null); } else if (e.t === 'caption') ui.caption(e.who, e.text); else if (e.t === 'fade') ui.fade(e.k); else if (e.t === 'play') { ui.closeOver(); ui.hud('city'); input.clear(); } else if (e.t === 'coin') earn(1);
-  else if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'near') ui.toast('Close call', `+${e.pts}`); else if (e.t === 'lost') ui.toast('You lost them', 'Keep riding'); else if (e.t === 'crash') ui.toast({ car: 'Hit by traffic', wall: 'Into the wall', post: 'Wrapped a post' }[e.by], '', true);
+  else if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'near') ui.toast('Close call', `+${e.pts}`); else if (e.t === 'plan') { const s0 = Police.street(s.p), w = s0.axis === 'z' ? (s0.dir > 0 ? 0 : 2) : s0.dir > 0 ? 1 : 3, names = e.plan.open.map((k) => ['straight on', 'left', 'back', 'right'][(k - w + 4) % 4]); ui.toast('Roadblock ahead', `Open: ${names.join(' or ')}`); } else if (e.t === 'cutoff') { const a = Math.atan2(Math.sin(e.from - s.p.yaw), Math.cos(e.from - s.p.yaw)); ui.toast('Police', Math.abs(a) < 0.6 ? 'coming head-on' : Math.abs(a) > 2.5 ? 'closing from behind' : `coming from the ${a > 0 ? 'left' : 'right'}`); } else if (e.t === 'crash') ui.toast({ car: 'Hit a car', wall: 'Into the wall', post: 'Wrapped a post', police: 'Ran into the police', caught: 'They caught up' }[e.by], '', true);
   else if (e.t === 'down' && e.price !== null) { ui.hud(null); const price = e.price; ui.fallen(price, coins(), REVIVES.length - s.revived, () => { if (!spend(price)) return; ui.closeOver(); if (c.revive()) { ui.hud('city'); input.clear(); } else earn(price); }, () => { ui.closeOver(); void c.giveUp(); }); }
   else if (e.t === 'done') { snd.quiet(); ui.results('city', 'Busted', [['Distance', `${n0(Math.round(s.dist))} m`], ['Tricks and close calls', n0(Math.round(s.style))], ['Coins picked up', `+${s.coins} (you have ${n0(coins())})`], ['Revives used', `${s.revived} of ${REVIVES.length}`]], s.score, {}); }
 };
@@ -139,7 +140,7 @@ function frame(dt: number) {
   input.update(); const m = engine.mode; if (!m || busy) return; if (dt > 0) m.update(dt, input); if (calm.matches) m.blur = 0; if ((hudT -= dt) > 0) return; hudT = 0.05; // twenty readouts a second are plenty, and page layout is not free on slow phones
  
   if (playing === 'race' && race) { const s = race.sim, p = s.player, o = s.sk.slice(1).sort((a, b) => a.s - b.s), ahead = o.find((k) => k.s > p.s), behind = o.filter((k) => k.s <= p.s).pop(), g = ahead ? `${ahead.name} ${Math.round(ahead.s - p.s)} m ahead` : behind ? `${behind.name} ${Math.round(p.s - behind.s)} m behind` : ''; ui.race({ place: race.place, n: s.sk.length, bend: p.v > 13 && Math.abs(curvature(p.s + p.v * 0.9)) > 0.0052, time: p.finish || s.time, v: p.v, coins: p.coins, style: p.style, gap: s.started ? g : '', s: s.sk.map((k) => k.s) }); }
-  else if (playing === 'city' && city) { const s = city.sim, p = s.p; if (city.phase === 'play') ui.city({ score: s.score, dist: s.dist, v: p.v, coins: s.coins, clock: hourOf(city.hour), sky: city.sky.now.name, lives: REVIVES.length - s.revived }); }
+  else if (playing === 'city' && city) { const s = city.sim, p = s.p; if (city.phase === 'play') ui.city({ score: s.score, dist: s.dist, v: p.v, coins: s.coins, clock: hourOf(city.hour), sky: city.sky.now.name, lives: REVIVES.length - s.revived }); if (city.phase === 'play') ui.drawMap(s, performance.now() / 1000); }
   else if (playing === 'park' && park) { const p = park.player; ui.park({ score: p.score, time: park.time, v: p.speed, combo: p.combo, pts: p.comboPts }); }
 }
 input.onPause = () => pause(!engine.paused || !playing); input.onRestart = () => { if (playing && !engine.paused) restart(); };

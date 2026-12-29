@@ -1,9 +1,11 @@
 import { clamp, damp, rng, smooth } from '../core/noise';
+import { Police, type Junction } from './police';
 import { E, KERB, P, R, cell, floorAt, isMetro, laneOf, near, type Solid } from './grid';
 /** Everything that decides what happens in the city. No graphics, so it can be tested. Forward is (sin yaw, cos yaw); turning right lowers yaw. */
 export interface Steer { steer: number; push: boolean; brake: boolean; jump: boolean; slide: boolean; flip: boolean; shuv: boolean; grab: boolean }
 export const IDLE: Steer = { steer: 0, push: false, brake: false, jump: false, slide: false, flip: false, shuv: false, grab: false };
-export type CityEv = { t: 'jump' | 'push' | 'kerb' | 'scrape' | 'grind' | 'horn' | 'cone' | 'lost' } | { t: 'land'; k: number } | { t: 'crash'; by: 'car' | 'wall' | 'post' } | { t: 'trick'; name: string; pts: number } | { t: 'near'; pts: number } | { t: 'coin'; x: number; z: number; h: number };
+export type CityEv = { t: 'jump' | 'push' | 'kerb' | 'scrape' | 'grind' | 'horn' | 'cone' } | { t: 'land'; k: number } | { t: 'crash'; by: Blow } | { t: 'plan'; plan: Junction } | { t: 'cutoff'; from: number } | { t: 'trick'; name: string; pts: number } | { t: 'near'; pts: number } | { t: 'coin'; x: number; z: number; h: number };
+export type Blow = 'car' | 'wall' | 'post' | 'police' | 'caught';
 export interface Rider { x: number; y: number; z: number; yaw: number; v: number; vy: number; steer: number; state: 'ride' | 'air' | 'grind' | 'down'; airT: number; downT: number; landT: number; landK: number; /** how far the board is tipped into the turn, -1..1; it lags behind the feet */ lean: number; /** seconds until a crouched jump leaves the ground */ load: number; pushT: number; flipT: number; shuvT: number; grab: boolean; slide: number; wob: number; crouch: number; /** seconds nothing can hurt */ safe: number }
 export type CarType = 'sedan' | 'hatch' | 'suv' | 'van' | 'pickup' | 'taxi' | 'bus' | 'classic' | 'police';
 export const CARS: Record<CarType, [number, number, number]> = { sedan: [2.3, 0.92, 1.45], hatch: [2.0, 0.89, 1.5], suv: [2.35, 0.98, 1.78], van: [2.6, 1.0, 2.15], pickup: [2.7, 0.99, 1.85], taxi: [2.3, 0.92, 1.6], bus: [5.2, 1.26, 3.05], classic: [2.65, 0.98, 1.46], police: [2.65, 0.98, 1.46] };
@@ -18,12 +20,14 @@ export const G = 9.81, JUMP = 4.25, REACH = 230;
 /** what one push adds at walking pace, and what bearings, rough tarmac and air take away */
 const PUSH = 3.5, ROLL = 0.22, AIR = 0.0042;
 const RAD = 0.34;
+/** Cars are unforgiving: brushing one at more than a crawl is a fall. */
+const TOUCH = 0.6;
 
 export class CitySim {
   p: Rider = { x: 4.1, y: 0, z: 62, yaw: Math.PI, v: 0, vy: 0, steer: 0, state: 'ride', airT: 0, downT: 0, landT: 9, landK: 0, lean: 0, load: -1, pushT: -1, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, crouch: 0.1, safe: 0 };
-  time = 0; dist = 0; style = 0; coins = 0; near = 0; revived = 0; cars: Car[] = []; ev: CityEv[] = []; got = new Set<string>(); fallen = new Set<string>(); /** where the player has been, for whoever follows */ trail: [number, number][] = []; /** police still on the player's tail, seconds */ heat = 0; live = false;
+  time = 0; dist = 0; style = 0; coins = 0; near = 0; revived = 0; cars: Car[] = []; ev: CityEv[] = []; got = new Set<string>(); fallen = new Set<string>(); /** where the player has been, for whoever follows */ trail: [number, number][] = []; /** the pursuit; it runs while `live` */ police: Police; live = false;
   private r: () => number; private rail?: { x0: number; z0: number; x1: number; z1: number; y: number; s: number }; private moves: string[] = [];
-  constructor(seed = 1, private traffic = 22) { this.r = rng(seed); for (let i = 0; i < traffic; i++) this.cars.push(this.spawn(true)); }
+  constructor(seed = 1, private traffic = 22) { this.r = rng(seed); this.police = new Police(rng(seed + 7)); for (let i = 0; i < traffic; i++) this.cars.push(this.spawn(true)); }
   get player() { return this.p; }
   get score() { return Math.round(this.dist * 2 + this.style + this.coins * 25); }
   get over() { return this.p.state === 'down' && this.revived >= REVIVES.length; }
@@ -32,9 +36,9 @@ export class CitySim {
   private spawn(first = false): Car {
     const r = this.r, kinds: CarType[] = ['sedan', 'classic', 'classic', 'hatch', 'suv', 'van', 'pickup', 'taxi', 'taxi', 'bus'];
     for (let n = 0; n < 24; n++) {
-      const axis = r() < 0.5 ? 'x' : 'z', along = axis === 'x' ? this.p.x : this.p.z, across = axis === 'x' ? this.p.z : this.p.x, line = Math.round(across / P) + Math.round((r() - 0.5) * 3.2), s = along + (first ? (r() - 0.5) * 2 * REACH : (r() < 0.5 ? -1 : 1) * (REACH * (0.72 + 0.24 * r()))), dir = r() < 0.5 ? 1 : -1, kind = kinds[Math.floor(r() * kinds.length)];
+      const axis = r() < 0.5 ? 'x' : 'z', along = axis === 'x' ? this.p.x : this.p.z, across = axis === 'x' ? this.p.z : this.p.x, line = Math.round(across / P) + (r() < 0.42 ? 0 : Math.round((r() - 0.5) * 3.2)), s = along + (first ? (r() - 0.5) * 2 * REACH : (r() < 0.5 ? -1 : 1) * (REACH * (0.72 + 0.24 * r()))), dir = r() < 0.5 ? 1 : -1, kind = kinds[Math.floor(r() * kinds.length)];
       if (first && axis === 'z' && line === 0 && Math.abs(s - along) < 110) continue; const near = Math.abs(((s % P) + P) % P - P / 2) < P / 2 - 16; if (!near) continue; const c: Car = { kind, axis, line, s, dir, v: 0, top: kind === 'bus' ? 8 : 8.5 + r() * 3.5, color: Math.floor(r() * 1e6), brake: false, passed: false, honked: false }; c.v = c.top;
-      if (this.cars.some((o) => o.axis === axis && o.line === line && o.dir === dir && Math.abs(o.s - s) < CARS[o.kind][0] + CARS[kind][0] + 7)) continue; return c;
+      if (this.cars.some((o) => o.axis === axis && o.line === line && o.dir === dir && Math.abs(o.s - s) < CARS[o.kind][0] + CARS[kind][0] + 7) || this.police.blocks.some((b) => b.axis === axis && b.line === line && Math.abs(b.s - s) < 16)) continue; return c;
     }
     return { kind: 'sedan', axis: 'x', line: 9999, s: 0, dir: 1, v: 0, top: 9, color: 1, brake: false, passed: false, honked: false };
   }
@@ -45,14 +49,14 @@ export class CitySim {
   revive() {
     const p = this.p; if (p.state !== 'down' || this.revived >= REVIVES.length) return false; this.revived++;
     Object.assign(p, this.spot());
-    Object.assign(p, { y: 0, vy: 0, v: 3, state: 'ride', downT: 0, airT: 0, landT: 9, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, steer: 0, lean: 0, load: -1, safe: 3.2 }); this.rail = undefined; this.trail.length = 0; return true;
+    Object.assign(p, { y: 0, vy: 0, v: 3, state: 'ride', downT: 0, airT: 0, landT: 9, flipT: -1, shuvT: -1, grab: false, slide: 0, wob: 0, steer: 0, lean: 0, load: -1, safe: 3.2 }); this.rail = undefined; this.trail.length = 0; this.police.back(p); this.clear(p.x + Math.sin(p.yaw) * 12, p.z + Math.cos(p.yaw) * 12, 22); return true;
   }
-  private down(by: 'car' | 'wall' | 'post') { const p = this.p; if (p.safe > 0 || p.state === 'down') return; p.state = 'down'; p.downT = 0; p.flipT = p.shuvT = p.pushT = p.load = -1; p.grab = false; this.rail = undefined; this.ev.push({ t: 'crash', by }); }
+  private down(by: Blow) { const p = this.p; if (p.safe > 0 || p.state === 'down') return; p.state = 'down'; p.downT = 0; p.flipT = p.shuvT = p.pushT = p.load = -1; p.grab = false; this.rail = undefined; this.ev.push({ t: 'crash', by }); }
 
   step(dt: number, i: Steer) {
     this.ev.length = 0; this.time += dt; this.drive(dt); const p = this.p; p.landT += dt; p.safe = Math.max(0, p.safe - dt); p.wob = Math.max(0, p.wob - dt * 1.3);
     if (p.state === 'down') { p.downT += dt; p.v = Math.max(0, p.v - 9 * dt); const f = floorAt(p.x, p.z, p.y + 0.2); p.vy -= G * dt; p.y = Math.max(f, p.y + p.vy * dt); if (p.y === f) p.vy = 0; this.move(dt); return; }
-    if (this.live) this.heat = Math.max(0, this.heat - dt); if (this.live && this.heat > 0 && this.heat - dt <= 0) this.ev.push({ t: 'lost' });
+    if (this.live) { if (this.police.step(dt, p, (d) => this.behind(d), (e) => { if (e.t === 'plan') for (const b of this.police.blocks) this.cars.forEach((c, n) => { if (b.age < 0.1 && c.axis === b.axis && c.line === b.line && Math.abs(c.s - b.s) < 12) this.cars[n] = { ...c, line: 9999 }; }); this.ev.push(e); })) { this.down('caught'); return; } }
     p.steer = damp(p.steer, i.steer, 9, dt); const ground = p.state === 'ride';
     if (ground) {
       // The board only gains speed while a foot is driving it; between pushes it rolls and slowly loses pace. A foot brake scrubs off about half a g.
@@ -95,7 +99,7 @@ export class CitySim {
     const a = along ? p.x : p.z, off = a < (along ? q.x0 : q.z0) || a > (along ? q.x1 : q.z1); if (i.jump || off) { p.state = 'air'; p.airT = 0; p.vy = i.jump ? JUMP * 0.85 : 0.6; if (i.jump) this.ev.push({ t: 'jump' }); this.rail = undefined; }
   }
   /** Push out of a box. A shallow angle scrapes along it, a square hit is a crash. */
-  private bump(x0: number, x1: number, z0: number, z1: number, vx: number, vz: number, hard: number, by: 'car' | 'wall' | 'post'): boolean {
+  private bump(x0: number, x1: number, z0: number, z1: number, vx: number, vz: number, hard: number, by: Blow): boolean {
     const p = this.p, dx0 = p.x + RAD - x0, dx1 = x1 - p.x + RAD, dz0 = p.z + RAD - z0, dz1 = z1 - p.z + RAD; if (dx0 <= 0 || dx1 <= 0 || dz0 <= 0 || dz1 <= 0) return false;
     const m = Math.min(dx0, dx1, dz0, dz1), nx = m === dx0 ? -1 : m === dx1 ? 1 : 0, nz = nx ? 0 : m === dz0 ? -1 : 1, fx = Math.sin(p.yaw) * p.v, fz = Math.cos(p.yaw) * p.v, into = -((fx - vx) * nx + (fz - vz) * nz);
     p.x += nx * m; p.z += nz * m; if (into > hard) { this.down(by); if (p.state === 'down') { p.v = Math.min(p.v * 0.35, 3); return true; } }
@@ -106,10 +110,11 @@ export class CitySim {
       if (p.state === 'down' || p.y > s.h - 0.12 || p.x < s.x0 - 1 || p.x > s.x1 + 1 || p.z < s.z0 - 1 || p.z > s.z1 + 1) return;
       if (s.t === 'soft') { const k = `${c.i},${c.j},${n}`; if (this.fallen.has(k) || p.x < s.x0 - RAD || p.x > s.x1 + RAD || p.z < s.z0 - RAD || p.z > s.z1 + RAD) return; this.fallen.add(k); p.v *= 0.9; this.ev.push({ t: 'cone' }); return; }
       if (s.t === 'ledge') { if (s.h - p.y < 0.13) return; const low = s.h - p.y < 0.3; this.bump(s.x0, s.x1, s.z0, s.z1, 0, 0, low ? 99 : 7, 'wall'); return; }
-      this.bump(s.x0, s.x1, s.z0, s.z1, 0, 0, s.t === 'post' ? 4.5 : 5.6, s.t === 'post' ? 'post' : 'wall'); }); }, 4);
+      this.bump(s.x0, s.x1, s.z0, s.z1, 0, 0, s.t === 'post' ? 4.5 : s.h === 1.42 ? TOUCH : 5.6, s.t === 'post' ? 'post' : s.h === 1.42 ? 'car' : 'wall'); }); }, 4);
     if ((p.state as string) === 'down') return;
+    if (this.live && p.y < 1.3 && p.safe <= 0 && this.police.hits(p.x, p.z, 0.26)) { this.down('police'); p.v = Math.min(p.v * 0.3, 3); return; }
     for (const c of this.cars) { const [x, z] = carPos(c), [hl, hw, h] = CARS[c.kind], ax = c.axis === 'x' ? hl : hw, az = c.axis === 'x' ? hw : hl, vx = c.axis === 'x' ? c.dir * c.v : 0, vz = c.axis === 'z' ? c.dir * c.v : 0; if (Math.abs(x - p.x) > ax + 2.4 || Math.abs(z - p.z) > az + 2.4 || p.y > h) continue;
-      if (this.bump(x - ax, x + ax, z - az, z + az, vx, vz, 4.2, 'car')) { if ((p.state as string) === 'down') return; continue; } const rel = Math.hypot(Math.sin(p.yaw) * p.v - vx, Math.cos(p.yaw) * p.v - vz); if (!c.passed && rel > 7 && Math.abs(x - p.x) < ax + 1.05 && Math.abs(z - p.z) < az + 1.05) { c.passed = true; this.near++; this.style += 100; this.ev.push({ t: 'near', pts: 100 }); } }
+      if (this.bump(x - ax, x + ax, z - az, z + az, vx, vz, TOUCH, 'car')) { if ((p.state as string) === 'down') return; continue; } const rel = Math.hypot(Math.sin(p.yaw) * p.v - vx, Math.cos(p.yaw) * p.v - vz); if (!c.passed && rel > 7 && Math.abs(x - p.x) < ax + 1.05 && Math.abs(z - p.z) < az + 1.05) { c.passed = true; this.near++; this.style += 100; this.ev.push({ t: 'near', pts: 100 }); } }
   }
   private pick() { const p = this.p; near(p.x, p.z, (c) => c.coins.forEach((q, n) => { if (Math.abs(q.x - p.x) > 1 || Math.abs(q.z - p.z) > 1 || Math.abs(q.h - p.y - 0.5) > 1.1) return; const k = `${c.i},${c.j},${n}`; if (this.got.has(k)) return; this.got.add(k); this.coins++; this.ev.push({ t: 'coin', x: q.x, z: q.z, h: q.h }); }), 2); }
   /** Traffic: keep distance, obey the lights, brake for a skater in the lane. */
@@ -117,6 +122,7 @@ export class CitySim {
     const p = this.p; this.cars.forEach((c, n) => {
       const [hl] = CARS[c.kind], along = c.axis === 'x' ? p.x : p.z, across = c.axis === 'x' ? p.z : p.x; if (Math.abs(c.s - along) > REACH || Math.abs(c.line * P - across) > REACH) { this.cars[n] = this.spawn(); return; }
       let gap = 1e9; const f = c.s * c.dir; for (const o of this.cars) if (o !== c && o.axis === c.axis && o.line === c.line && o.dir === c.dir) { const d = o.s * o.dir - f - hl - CARS[o.kind][0]; if (d > -1 && d < gap) gap = d; }
+      for (const b of this.police.blocks) if (b.axis === c.axis && b.line === c.line) { const d = b.s * c.dir - f - hl - 5; if (d > -3 && d < gap) gap = Math.max(0, d); } for (const u of this.police.units) { if (u.mode !== 'cut' || u.axis !== c.axis || u.line !== c.line || u.dir !== c.dir) continue; const d = (u.axis === 'z' ? u.z : u.x) * c.dir - f - hl - 3; if (d > 0 && d < 6) gap = Math.min(gap, d + 1); }
       const next = c.dir > 0 ? Math.floor((c.s + hl + 13) / P) * P + (((c.s + hl + 13) % P + P) % P < 0.01 ? 0 : P) : Math.ceil((c.s - hl - 13) / P) * P - P; { const d = Math.abs(next - c.s) - hl - 13, sg = signal(this.time, c.axis); if (sg === 'stop' && d < 40) gap = Math.min(gap, d + 2); if (sg === 'slow' && d < 40 && d > c.v * 0.9) gap = Math.min(gap, d + 2); }
       const [x, z] = carPos(c), side = c.axis === 'x' ? p.z - z : p.x - x, ahead = (along - c.s) * c.dir - hl; if (Math.abs(side) < 1.5 && ahead > -0.5 && ahead < 22 && p.y < 2) { gap = Math.min(gap, ahead - 0.8); if (!c.honked && ahead < 11 && c.v > 5) { c.honked = true; this.ev.push({ t: 'horn' }); } }
       const want = clamp((gap - 2) * 0.75, 0, c.top); c.brake = want < c.v - 0.8 || (c.v < 0.5 && want < 1); c.v = c.v < want ? Math.min(want, c.v + 3.2 * dt) : Math.max(want, c.v - (gap < 7 ? 11 : 6.5) * dt); c.s += c.v * c.dir * dt; if (Math.abs(c.s - along) > 40) c.passed = c.honked = false;

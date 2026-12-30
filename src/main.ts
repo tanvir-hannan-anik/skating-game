@@ -20,6 +20,7 @@ import { siteOf } from './park/sites';
 import { isRoad } from './race/roads';
 import { pack } from './core/pack';
 import { postRun, sendHeld } from './board';
+import { stats } from './stats';
 import { PLACE_COINS, coins, earn, keepWorn, parkCoins, setPrices, spend } from './shop';
 import { closet } from './ui/closet';
 import { Lobby, finish, joinPanel, quickFit } from './ui/screens';
@@ -66,14 +67,17 @@ const play = (m: GameMode, t: boolean): Promise<void> => guard(async () => {
   if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season || race.road !== ui.set.road) await load('race'); else race.restart(ui.set.difficulty); await crewIn(); } else if (m === 'city') { if (!city) await load('city'); else if (city.phase !== 'attract') city.restart(true); } else if (!park || park.timed !== t || park.season !== ui.set.season || park.site.id !== siteOf(store.getItem('ember.site')).id || parkFit !== ui.set.fit.id) await load('park');
   const seen = store.getItem('ember.seen'); begin(m); if (!seen) { store.setItem('ember.seen', '1'); engine.paused = true; ui.how(() => { engine.paused = false; }); }
 });
-function begin(m: GameMode) { playing = m; pack.busy(true); engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); music.enter(); if (m === 'race') race!.start(); else if (m === 'city') city!.start(quick); else park!.start(); quick = false; canvas.focus(); void wake(); }
+function begin(m: GameMode) { playing = m; pack.busy(true); engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); music.enter(); if (m === 'race') race!.start(); else if (m === 'city') city!.start(quick); else park!.start(); quick = false; canvas.focus(); void wake();
+  stats.run(m === 'race' ? { mode: 'race', place: race!.road, season: race!.season, rider: race!.crew[0].rider, online: !!race!.online } : m === 'park' ? { mode: timed ? 'park' : 'free', place: park!.site.id, season: park!.season, rider: ui.set.fit.rider, online: false } : { mode: 'city', place: '', season: '', rider: '', online: false }); }
+/** Points so far, for a run that is left before its end. */
+const points = () => (playing === 'park' ? park?.player.score : playing === 'city' ? city?.sim.score : 0) ?? 0;
 let lock: any; async function wake() { try { lock = await (navigator as any).wakeLock?.request('screen'); } catch { /* optional */ } }
-function restart() { if (busy || !playing || race?.online) return; if (playing === 'race') race!.restart(ui.set.difficulty); if (playing === 'city') { city!.restart(true); quick = true; } begin(playing); }
+function restart() { if (busy || !playing || race?.online) return; stats.quit(points()); if (playing === 'race') race!.restart(ui.set.difficulty); if (playing === 'city') { city!.restart(true); quick = true; } begin(playing); }
 function pause(on: boolean) {
   if (!playing || busy) return; if (race?.online) { if (on) ui.netMenu(() => void leave()); else ui.closeOver(); return; } if (on && (engine.paused || race?.phase === 'done' || park?.phase === 'done' || (city && city.phase !== 'play'))) return;
   engine.paused = on; if (on) { snd.quiet(); snd.suspend(); ui.pause(); } else { input.clear(); snd.resume(); ui.closeOver(); }
 }
-const stop = () => { playing = null; music.leave(); snd.live = false; snd.hush(); pack.busy(false); snd.resume(); snd.quiet(); lock?.release?.(); engine.paused = false; ui.film(false); ui.closeOver(); ui.hud(null); };
+const stop = () => { stats.quit(points()); playing = null; music.leave(); snd.live = false; snd.hush(); pack.busy(false); snd.resume(); snd.quiet(); lock?.release?.(); engine.paused = false; ui.film(false); ui.closeOver(); ui.hud(null); };
 const toMenu = () => guard(async () => { if (busy) return; stop(); if (park) park.phase = 'attract'; else if (city) city.restart(true); else await backdrop(); ui.menu(); });
 const season = (x: Season) => guard(async () => { if (busy) return; store.setItem('ember.season', x); await load('race'); ui.menu(); });
 const quality = (t: Gfx) => guard(async () => { const was = playing; engine.setGfx(t); ui.set.gfx = t; if (room) return; await load(was ?? (park ? 'park' : city ? 'city' : 'race')); if (was) begin(was); else ui.menu(); });
@@ -125,11 +129,11 @@ let bonus = 0; const onRace: NonNullable<RaceMode['onEvent']> = (e) => {
   if (e.t === 'count') ui.count(e.n > 0 ? String(e.n) : 'Go'); else if (e.t === 'near' || e.t === 'trick' || e.t === 'slide') ui.toast(e.text, `+${e.pts}`);
   else if (e.t === 'pass') ui.toast(`Past ${race.sim.sk[e.who].name}`, `+${e.pts}`); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true);
   else if (e.t === 'finish' && e.id === 0) { if (net) { net.room.send({ t: 'fin', round, time: Math.round(race.sim.player.finish * 1000), coins: race.sim.player.coins }); ui.toast('Finished'); } else ui.toast(e.place === 1 ? 'You won' : places[e.place] ?? 'Finished'); }
-  else if (e.t === 'done') { snd.quiet(); pack.busy(!!net); if (net) { const q = race.sim.result(); if (site.leaderboard && race.sim.player.finish && q.score > 0) void postRun({ mode: 'race', score: q.score, rider: race.crew[0].rider, time_ms: Math.round(q.time * 1000), coins: q.coins }).catch(() => {}); if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)], ['Coins earned', `+${r.coins + bonus} (you have ${n0(coins())})`]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }, () => race?.nextMove()); }
+  else if (e.t === 'done') { snd.quiet(); pack.busy(!!net); if (net) { const q = race.sim.result(); stats.done(q.score, !!race.sim.player.finish); if (site.leaderboard && race.sim.player.finish && q.score > 0) void postRun({ mode: 'race', score: q.score, rider: race.crew[0].rider, time_ms: Math.round(q.time * 1000), coins: q.coins }).catch(() => {}); if (net.room.room) results(net.room.room); return; } const r = race.sim.result(); stats.done(r.score); ui.hud(null); ui.results('race', places[r.place], [['Time', clock(r.time)], ['Coins', `${r.coins} × ${race.sim.tune.coinValue}`], ['Style', n0(r.style)], ['Position bonus', n0(r.bonus)], ['Time bonus', n0(r.timeBonus)], ['Coins earned', `+${r.coins + bonus} (you have ${n0(coins())})`]], r.score, { time_ms: Math.round(r.time * 1000), coins: r.coins }, () => race?.nextMove()); }
 };
 const onPark: NonNullable<ParkMode['onEvent']> = (e) => {
   if (playing !== 'park') return; if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'save') ui.toast('Saved it'); else if (e.t === 'bail') ui.toast(bailText[e.by] ?? 'Slam', '', true); else if (e.t === 'combo' && e.mult > 1) ui.toast(n0(e.pts), `${e.mult} trick combo`);
-  else if (e.t === 'done') setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); pack.busy(false); ui.hud(null); const pay = parkCoins(p.score); earn(pay); ui.results('park', 'Time up', [['Stadium', park!.site.name], ['Best combo', n0(p.best)], ['Coins earned', `+${pay} (you have ${n0(coins())})`]], p.score, {}, () => park?.nextMove()); }, 3600);
+  else if (e.t === 'done') { stats.done(park!.player.score); setTimeout(() => { if (playing !== 'park') return; const p = park!.player; snd.quiet(); pack.busy(false); ui.hud(null); const pay = parkCoins(p.score); earn(pay); ui.results('park', 'Time up', [['Stadium', park!.site.name], ['Best combo', n0(p.best)], ['Coins earned', `+${pay} (you have ${n0(coins())})`]], p.score, {}, () => park?.nextMove()); }, 3600); }
 };
 /** A run in the open city. Coins are paid out as they are picked up, so a revive can use them. */
 let quick = false; const hourOf = (t: number) => { const m = Math.round(((16.5 * 60 + (t / 620) * 24 * 60) % (24 * 60)) / 5) * 5; return `${Math.floor(m / 60) % 24}:${String(m % 60).padStart(2, '0')}`; };
@@ -138,7 +142,7 @@ const onCity = (e: CityOut) => {
   if (e.t === 'film') { ui.film(e.on); if (e.on) ui.hud(null); } else if (e.t === 'caption') ui.caption(e.who, e.text); else if (e.t === 'fade') ui.fade(e.k); else if (e.t === 'play') { ui.closeOver(); ui.hud('city'); input.clear(); } else if (e.t === 'coin') earn(1);
   else if (e.t === 'trick') ui.toast(e.name, `+${e.pts}`); else if (e.t === 'near') ui.toast('Close call', `+${e.pts}`); else if (e.t === 'plan') { const s0 = Police.street(s.p), w = s0.axis === 'z' ? (s0.dir > 0 ? 0 : 2) : s0.dir > 0 ? 1 : 3, names = e.plan.open.map((k) => ['straight on', 'left', 'back', 'right'][(k - w + 4) % 4]); ui.toast('Roadblock ahead', `Open: ${names.join(' or ')}`); } else if (e.t === 'cutoff') { const a = Math.atan2(Math.sin(e.from - s.p.yaw), Math.cos(e.from - s.p.yaw)); ui.toast('Police', Math.abs(a) < 0.6 ? 'coming head-on' : Math.abs(a) > 2.5 ? 'closing from behind' : `coming from the ${a > 0 ? 'left' : 'right'}`); } else if (e.t === 'crash') ui.toast({ car: 'Hit a car', wall: 'Into the wall', post: 'Wrapped a post', police: 'Ran into the police', caught: 'They caught up' }[e.by], '', true);
   else if (e.t === 'down' && e.price !== null) { ui.hud(null); const price = e.price; ui.fallen(price, coins(), REVIVES.length - s.revived, () => { if (!spend(price)) return; ui.closeOver(); if (c.revive()) { ui.hud('city'); input.clear(); } else earn(price); }, () => { ui.closeOver(); void c.giveUp(); }); }
-  else if (e.t === 'done') { snd.quiet(); pack.busy(false); ui.results('city', 'Busted', [['Distance', `${n0(Math.round(s.dist))} m`], ['Tricks and close calls', n0(Math.round(s.style))], ['Coins picked up', `+${s.coins} (you have ${n0(coins())})`], ['Revives used', `${s.revived} of ${REVIVES.length}`]], s.score, {}); }
+  else if (e.t === 'done') { stats.done(s.score); snd.quiet(); pack.busy(false); ui.results('city', 'Busted', [['Distance', `${n0(Math.round(s.dist))} m`], ['Tricks and close calls', n0(Math.round(s.style))], ['Coins picked up', `+${s.coins} (you have ${n0(coins())})`], ['Revives used', `${s.revived} of ${REVIVES.length}`]], s.score, {}); }
 };
 /** The photo at the end of any mode. */
 function shoot() { const m = playing, r = race?.sim, c = city; if (!m) return; const title = m === 'race' ? 'Street race' : m === 'park' ? park!.site.name : 'Neon Run', line = m === 'race' ? (r!.player.finish ? `${places[r!.place(0)] ?? 'Finished'} in ${clock(r!.player.finish)}` : 'Finished') : m === 'park' ? `${n0(park!.player.score)} points` : `${n0(c!.sim.score)} points, ${n0(Math.round(c!.sim.dist))} m`; const space = (k: number) => { if (c) c.side = k; if (race) race.room = k; if (park) park.room = k; }; photo(document.getElementById('ui')!, { title, line, click: () => { snd.start(); snd.knock(); }, close: () => space(1), stage: (on) => { ui.tuck(!on); space(on ? 1 : 0); }, shot: (cut) => engine.photo(cut) }); }
@@ -154,6 +158,7 @@ input.onPause = () => pause(!engine.paused || !playing); input.onRestart = () =>
 document.addEventListener('visibilitychange', () => { music.sleep(document.hidden); if (document.hidden) { if (playing && !race?.online) pause(true); else if (!playing) snd.suspend(); } else if (!playing) snd.resume(); });
 addEventListener('pagehide', () => { if (room && !playing) room.send({ t: 'bye' }); });
 
+stats.start(() => !!playing && !busy && !engine.paused);
 void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
   ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);

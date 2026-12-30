@@ -4,12 +4,14 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RaceRoom" }, { "name": "SONGS", "class_name": "SongBox" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RaceRoom"] }, { "tag": "v2", "new_sqlite_classes": ["SongBox"] }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "RaceRoom" }, { "name": "SONGS", "class_name": "SongBox" }, { "name": "STATS", "class_name": "StatBox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RaceRoom"] }, { "tag": "v2", "new_sqlite_classes": ["SongBox"] }, { "tag": "v3", "new_sqlite_classes": ["StatBox"] }],
   "ratelimits": [
     { "name": "POSTS", "namespace_id": "4207", "simple": { "limit": 6, "period": 60 } },
     { "name": "LOGINS", "namespace_id": "4208", "simple": { "limit": 8, "period": 60 } },
-    { "name": "ROOM_LIMIT", "namespace_id": "4209", "simple": { "limit": 10, "period": 60 } }
+    { "name": "ROOM_LIMIT", "namespace_id": "4209", "simple": { "limit": 10, "period": 60 } },
+    { "name": "PULSES", "namespace_id": "4210", "simple": { "limit": 30, "period": 60 } },
+    { "name": "CROWD", "namespace_id": "4211", "simple": { "limit": 900, "period": 60 } }
   ],
   "observability": { "enabled": true }
 }

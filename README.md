@@ -88,6 +88,12 @@ Every finished race and stadium run, solo or online, is posted by itself (`src/b
 
 Optional. The browser crops a photo to 96 px and re-encodes it, `shared/avatar.ts` checks it on both sides, and it is stored with the score (`scores.avatar`). Admins can remove pictures under Leaderboard. Run `db/migrate.mjs` before deploying a Worker that uses a new column.
 
+## Analytics
+
+The first page of the admin portal. An open game posts a small note to `/api/pulse` every 30 seconds and whenever a run starts or ends (`src/stats.ts`); a run that ended is sent again until the server has it. `shared/stats.ts` checks the note and turns the browser's description into names. `worker/records.ts` stores visits and runs and does all the sums; it lives in one SQLite Durable Object (`StatBox`), not in Neon. No IP address is stored, only the country, region and city Cloudflare works out from it. Records are deleted after a year. Days and hours are counted in Bangladesh time. A player silent for 75 seconds counts as gone.
+
+The tests run it on Node's own SQLite, hence the flag in `npm test`.
+
 ## Admin portal
 
 `/admin` signs in with an email and password. Passwords are stored as bcrypt hashes of a peppered value. To create the account or reset its password, run

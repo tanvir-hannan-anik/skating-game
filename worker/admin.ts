@@ -1,7 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { cleanName, cleanSettings } from '../shared/settings';
 import { MAX_BYTES, MAX_SONGS, PART, SONG_ID, audioType, cleanSong } from '../shared/music';
-import { json, songBox, type Env } from './env';
+import { json, songBox, statBox, type Env } from './env';
 const DAYS = 7, COOKIE = '__Host-emb';
 const hex = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 /** Mix in a Worker-only secret before the database bcrypts it, so a database leak alone cannot be brute-forced. */
@@ -38,6 +38,11 @@ export async function admin(req: Request, env: Env, path: string): Promise<Respo
   if (key === 'POST logout') { await sql`DELETE FROM admin_sessions WHERE token_hash = ${th}`; return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) }); }
   if (key === 'POST password') { const bad = weak(body.next); if (bad) return json({ error: bad }, 400); const [r] = await sql`UPDATE admin_users SET pw_hash = crypt(${await pepper(env, body.next)}, gen_salt('bf', 11)) WHERE id = ${me.id} AND pw_hash = crypt(${await pepper(env, String(body.current ?? '').slice(0, 200))}, pw_hash) RETURNING id`; if (!r) return json({ error: 'The current password is wrong.' }, 400); await sql`DELETE FROM admin_sessions WHERE user_id = ${me.id} AND token_hash <> ${th}`; await log('Password changed'); return json({ ok: true }); }
   if (key === 'GET overview') { const [[t], days, logs] = await Promise.all([sql`SELECT count(*)::int AS scores, count(DISTINCT lower(name))::int AS players, (count(*) FILTER (WHERE created_at > now() - interval '1 day'))::int AS today, (count(*) FILTER (WHERE mode = 'race'))::int AS race, (count(*) FILTER (WHERE mode = 'park'))::int AS park FROM scores`, sql`SELECT to_char(d, 'DD Mon') AS day, count(s.id)::int AS n FROM generate_series(current_date - 13, current_date, interval '1 day') d LEFT JOIN scores s ON s.created_at::date = d::date GROUP BY d ORDER BY d`, sql`SELECT at, action, detail FROM admin_log ORDER BY id DESC LIMIT 15`]); return json({ totals: t, days, logs }); }
+  if (path.startsWith('stats/') && m === 'GET') {
+    const box = statBox(env), want = u.searchParams.get('range'), range = want === 'today' || want === '30' || want === 'all' ? want : '7', id = u.searchParams.get('id') ?? '';
+    const out = path === 'stats/live' ? await box.live() : path === 'stats/report' ? await box.report(range) : path === 'stats/players' ? await box.players(range, (u.searchParams.get('q') ?? '').slice(0, 40), u.searchParams.get('kind') ?? '') : path === 'stats/player' && /^[a-f0-9]{24}$/.test(id) ? await box.player(id) : 'null';
+    return out === 'null' ? json({ error: 'No record of this player.' }, 404) : new Response(out, { headers: json(0).headers });
+  }
   if (key === 'GET scores') { const mode = u.searchParams.get('mode') === 'park' ? 'park' : 'race', q = `%${(u.searchParams.get('q') ?? '').slice(0, 40).replace(/[\\%_]/g, '\\$&')}%`; return json({ scores: await sql`SELECT id::text, name, score, rider, time_ms, coins, avatar, created_at FROM scores WHERE mode = ${mode} AND name ILIKE ${q} ORDER BY score DESC, created_at LIMIT 100` }); }
   if (key === 'DELETE scores') { const ids = Array.isArray(body.ids) ? body.ids.filter((x: any) => /^\d{1,18}$/.test(String(x))).slice(0, 100).map(String) : [], r = ids.length ? await sql`DELETE FROM scores WHERE id = ANY(${ids}::bigint[]) RETURNING name, score` : []; if (r.length) await log('Scores deleted', r.map((x) => `${x.name} ${x.score}`).join(', ')); return json({ deleted: r.length }); }
   if (key === 'POST scores/avatar') { const ids = Array.isArray(body.ids) ? body.ids.filter((x: any) => /^\d{1,18}$/.test(String(x))).slice(0, 100).map(String) : [], r = ids.length ? await sql`UPDATE scores SET avatar = NULL WHERE id = ANY(${ids}::bigint[]) AND avatar IS NOT NULL RETURNING name` : []; if (r.length) await log('Pictures removed', r.map((x) => x.name).join(', ')); return json({ removed: r.length }); }

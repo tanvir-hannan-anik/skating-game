@@ -19,7 +19,7 @@ const PAINT: Record<'clear' | 'autumn' | 'rain', Paint> = {
   rain: { road: '#5f6370', sand: '#bba077', crest: '#c8af88', far: '#a99069', dirt: '#968570', walls: ['#c9c2b4', '#bdb29f', '#d2cdc2', '#b2a695', '#c4bcb0'], glass: ['#5f7f94', '#6d8da0', '#527084', '#7c98a6'], stone: '#bfae92', walk: '#a9a7a3', palm: ['#4a7a45', '#55844a', '#416e40'], trunk: '#6a5444', bush: ['#5a7f49', '#698a50'], blade: ['#8f8152', '#c8b880'], ridge: [['#9a907e', '#a9a292'], ['#8e979c', '#9ea7ab'], ['#8d9eaa', '#9dafb9']], lit: [0.95, 0.97, 1], dark: [0.6, 0.63, 0.73] },
 };
 /** Date palm: ringed trunk, drooping fronds folded along the rib, a bunch of dates. */
-function palm(seed: number, bark: T.Color, dates: T.Color) {
+export function palm(seed: number, bark: T.Color, dates: T.Color) {
   const r = rng(seed), H = 6.4 + r() * 1.4, lean = (r() - 0.5) * 0.9, tr = (k: number) => V(lean * k * k, H * k - 0.3, lean * 0.5 * k), make = (fronds: number, seg: number, tk: number) => {
     const l = { pos: [] as number[], nor: [] as number[], col: [] as number[], uv: [] as number[] }, w = new Batch(), top = tr(1); limb(w, Array.from({ length: tk + 1 }, (_, i) => tr(i / tk)), 0.27, 0.19, tk > 3 ? 7 : 5); if (tk > 3) for (let i = 1; i < 12; i++) { const p = tr(i / 12); w.add('w', new T.CylinderGeometry(0.29 - i * 0.006, 0.22 - i * 0.004, 0.16, 7, 1, true), { m: xf(p.x, p.y, p.z) }); }
     const q = (a: T.Vector3, n: T.Vector3, k: number) => { l.pos.push(a.x, a.y, a.z); l.nor.push(n.x, n.y, n.z); l.col.push(k, k, k); l.uv.push(0, 0); };

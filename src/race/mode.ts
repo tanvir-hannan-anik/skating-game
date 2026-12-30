@@ -28,7 +28,9 @@ import type { RoomClient } from './net';
 import { buildRace, onTrack, type RaceScene } from './scenery';
 import * as K from './track';
 
-const BUILD = { hill: buildRace, coast: buildCoast, mesa: buildMesa, riyadh: buildRiyadh };
+const BUILD: Partial<Record<K.RoadId, typeof buildRace>> = { hill: buildRace, coast: buildCoast, mesa: buildMesa, riyadh: buildRiyadh };
+/** The winding roads come in a file of their own, fetched the first time one is played. */
+const builder = async (road: K.RoadId): Promise<typeof buildRace> => { const b = BUILD[road]; if (b) return b; const { buildLand } = await import('./lands'); return (...a) => buildLand(road, ...a); };
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const hash = (t: string) => { let h = 2166136261; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }, dice = () => Math.floor(Math.random() * 2 ** 31);
 export interface Online { room: RoomClient; /** room slot of each rider, the local player first */ slots: number[] }
@@ -54,7 +56,7 @@ export class RaceMode implements Mode {
     const hemi = new T.HemisphereLight(l.hemi[0], l.hemi[1], l.hemi[2]); s.add(hemi); hemi.layers.enable(1);
     m.pud = new PuddleMap(l.puddles, m.world); m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.tPud.value = m.pud.tex; WET.uRefOn.value = 0; if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 22, l.rain); U.cloud.value = l.painted ? 0 : l.cloud;
     const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); k.position.copy(l.sun); k.shadow.camera.near = 0.5; k.shadow.camera.far = q.shadowDist; k.shadow.bias = -0.0004; k.shadow.normalBias = 0.05; k.shadow.radius = l.soft; s.add(k);
-    await tick('Paving the road'); m.env = BUILD[road](s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles), m.world);
+    await tick('Paving the road'); const build = await builder(road); m.env = build(s, a, q, m.sim, () => m.sim.time, l, (x, y) => m.pud.at(x, y) * Math.min(1, l.puddles), m.world);
     await tick('Shaking the trees'); m.leaves = new FallingLeaves(Math.round(q.leaves * l.falling), l.leaves, m.env.leafT, new T.Color(...l.ambLeaf)); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); m.patter = new RainSplash(Math.round(q.rain * 0.42), new T.Color(...l.fog).lerp(new T.Color(1, 1, 1), 0.55)); s.add(m.patter.mesh); } s.add(m.leaves.mesh); m.fx = new Burst(q.tier === 'lite' ? 260 : l.puddles ? 1000 : 340, new T.Color(...l.glow).lerp(new T.Color(1, 1, 1), 0.3)); s.add(m.fx.mesh); { const sky = new T.Color(...l.fog).lerp(new T.Color(1, 1, 1), l.rain ? 0.35 : 0.5), w = m.fx.water; w.wSky.value.copy(sky); w.wDeep.value.copy(sky).multiplyScalar(0.24).lerp(new T.Color(l.water), 0.25); w.wSun.value.setRGB(...l.glow).multiplyScalar(l.rain ? 0.35 : 1.6); m.haze = [sky.getHex()]; }
     m.cars = m.sim.cars.map((c) => { const x = new CarModel(c.kind, c.color, m.env.blob, l.painted ? 'cel' : q.tier === 'high' || q.tier === 'ultra' ? 'full' : 'lean'); s.add(x.g); x.g.traverse((o) => { if ((o as T.Mesh).material !== m.env.blob) o.layers.enable(1); }); return x; });
     m.makeCoins(); await tick('Calling the crew'); crew.forEach(() => { m.poses.push(restPose()); m.yv.push(0); });

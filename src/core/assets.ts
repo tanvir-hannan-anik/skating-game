@@ -131,7 +131,7 @@ export function patch<M extends T.MeshStandardMaterial | T.MeshLambertMaterial>(
  #ifdef USE_INSTANCING
  o=instanceMatrix[3].xyz;
  #endif
- float h=position.y*position.y; float wv=sin(uTime*2.1+o.x*.21+o.z*.27)*.5+.5; wv=wv*wv; float fl=sin(uTime*7.3+o.x*3.1+o.z*2.3+position.x*9.); transformed.x+=(wv*1.25+fl*.16)*h*1.5; transformed.z+=(wv*.6+cos(uTime*6.1+o.z*2.9)*.14)*h*1.5; transformed.y-=wv*h*.45; transformed*=1.-smoothstep(uLawn*.5,uLawn*.92,distance(o,cameraPosition)); }` : ''}`)
+ float h=position.y<.62?position.y*position.y:.384+(position.y-.62)*.26; float wv=sin(uTime*2.1+o.x*.21+o.z*.27)*.5+.5; wv=wv*wv; float fl=sin(uTime*7.3+o.x*3.1+o.z*2.3+position.x*9.); transformed.x+=(wv*1.25+fl*.16)*h*1.5; transformed.z+=(wv*.6+cos(uTime*6.1+o.z*2.9)*.14)*h*1.5; transformed.y-=wv*h*.45; transformed*=1.-smoothstep(uLawn*.5,uLawn*.92,distance(o,cameraPosition)); }` : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         { vec4 wp=vec4(transformed,1.);
           #ifdef USE_INSTANCING

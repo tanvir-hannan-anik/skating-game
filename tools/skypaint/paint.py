@@ -1,5 +1,5 @@
 """Paints the cel-shaded sky panoramas of the painted roads (upper hemisphere, sun at u = 0.5).
-Usage: python tools/skypaint/paint.py [clear autumn rain mesa-clear mesa-dusk riyadh-clear riyadh-dusk]     needs numpy and Pillow"""
+Usage: python tools/skypaint/paint.py [clear autumn rain mesa-clear mesa-dusk riyadh-clear riyadh-dusk snow-clear snow-dusk blossom-clear blossom-dusk china-mist]     needs numpy and Pillow"""
 import sys, numpy as np
 from PIL import Image
 W, H = 3072, 768
@@ -19,10 +19,17 @@ S = {
  'mesa-dusk':   dict(seed=37, zen='#3b3a86', mid='#a0588f', low='#f58a4e', hor='#ffd07a', lit='#ffe2b4', half='#ffb083', shade='#d9708a', deep='#8f5590', wisp=.9, towers=11, tall=.7),
  'riyadh-clear': dict(seed=43, zen='#3f86c9', mid='#7fb6e0', low='#cfe0e2', hor='#f2e6cc', lit='#ffffff', half='#f6efe4', shade='#dcd8d6', deep='#c8c6cc', wisp=.5, towers=6, tall=.4),
  'riyadh-dusk': dict(seed=47, zen='#232a63', mid='#59467f', low='#d9707a', hor='#ffb878', lit='#ffc9a4', half='#ef9a94', shade='#a8648a', deep='#6d4c80', wisp=.6, towers=8, tall=.5),
+ 'snow-clear':  dict(seed=53, zen='#2f6fc0', mid='#6fa9e0', low='#bfe0f4', hor='#eef6fb', lit='#ffffff', half='#e8f1fb', shade='#b9cdea', deep='#9db6dc', wisp=.7, towers=12, tall=.6),
+ 'snow-dusk':   dict(seed=59, zen='#1d2a66', mid='#4a4f97', low='#c78bb0', hor='#ffc9a0', lit='#ffd9c4', half='#e7a5b4', shade='#8f78b8', deep='#5a5a9c', wisp=.6, towers=10, tall=.6),
+ 'blossom-clear': dict(seed=61, zen='#7288b4', mid='#a5a9cc', low='#f3bfae', hor='#ffd9a0', lit='#ffd7b8', half='#ffb4a0', shade='#c194d8', deep='#8791e2', wisp=.55, towers=13, tall=1.05, sun='#fff3a2'),
+ 'blossom-dusk':  dict(seed=67, zen='#4c4a98', mid='#8a68b8', low='#ee8bb4', hor='#ffb79c', lit='#ffc3c0', half='#f590ae', shade='#a06cc8', deep='#6460c0', wisp=.7, towers=14, tall=1.05, sun='#ffd9a0'),
+ 'china-mist':  dict(seed=71, zen='#6f9fb4', mid='#a3c3c8', low='#d8e2d4', hor='#f3ecd6', lit='#ffffff', half='#eef0e8', shade='#cfdad8', deep='#b4c6c8', wisp=.5, towers=8, tall=.5),
 }
 def paint(name):
     c = S[name]; rng = np.random.default_rng(c['seed']); e = 1 - (np.arange(H) + .5) / H; col = np.zeros((H, W, 3)); E = e[:, None, None]
     col[:] = hexc(c['hor']); col += (hexc(c['low']) - col) * st(0, .13, E); col += (hexc(c['mid']) - col) * st(.1, .36, E); col += (hexc(c['zen']) - col) * st(.32, .85, E)
+    if c.get('sun'):                                          # a wide warm glow round the low sun
+        gx = (np.arange(W) / W - .5) * 360; d = np.sqrt(gx[None] ** 2 + ((e - .2) * 90)[:, None] ** 2 * 1.15); col += (hexc(c['sun']) - col) * ((1 - st(6, 52, d)) * .92)[..., None]
     # brushed wisps, dense toward the zenith like dry strokes on blue
     if c['wisp']:
         n = fbm(W, H, 10, 14, rng, 5); band = fbm(W, H, 5, 3, rng, 3); yy, xx = np.mgrid[0:H, 0:W]; sx = (xx + (yy * 1.7).astype(int) + (n * 160).astype(int)) % W

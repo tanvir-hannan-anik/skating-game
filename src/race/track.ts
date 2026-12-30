@@ -11,11 +11,28 @@ const DS = 2, N = LENGTH / DS + 60, S0 = -60;
 
 /** All roads share one length and drop, so scores and race times compare. `hill`: city, forest, town, steel bridge. `coast`: grassy headlands above the sea. `mesa`: Monument Valley. `riyadh`: dunes, then the city. */
 export type { RoadId } from '../../shared/settings';
-import type { RoadId } from '../../shared/settings';
+import { isNew, type RoadId } from '../../shared/settings';
 export let road: RoadId = 'hill';
 /** Where the desert highway enters Riyadh. */
 export const GATE = 900;
+/** The winding roads. Each number is the direction (radians, 0 = straight on) of one stretch between two bends; 1.57 runs square across the hill. */
+const TURNS: Partial<Record<RoadId, number[]>> = {
+  snow: [0.95, -0.85, 1.3, -1.35, 0.35, -0.5, 1.55, -1.45, 0.7],
+  blossom: [-1.05, 1.25, -1.3, 0.6, -0.3, 1.5, -1.5, 0.9, -0.6],
+  japan: [0.8, -1.2, 1.5, -0.5, 0.5, -1.55, 1.2, -1.0, 0.5],
+  korea: [-0.7, 1.4, -1.4, 1.1, 0.1, -1.3, 1.5, -0.8, 0.4],
+  china: [1.2, -1.45, 0.9, -0.7, 1.6, -1.5, 0.5, -0.9, 0.5],
+  jungle: [-1.3, 0.9, -0.9, 1.55, -1.2, 0.4, -0.7, 1.35, -0.7],
+};
+/** Tightest radius on the winding roads is 1 / TIGHT metres. */
+const TIGHT = 0.0185, BEND0 = 95, BEND1 = 2165;
+/** Bends as [start, length, direction before, direction after]; the stretches between them share what is left of the road. */
+const bendsOf = (l: number[]) => { const all = [...l, 0], len = all.map((h, i) => Math.max(46, (1.5 * Math.abs(h - (all[i - 1] ?? 0))) / TIGHT)), gap = (BEND1 - BEND0 - len.reduce((a, b) => a + b, 0)) / l.length; let s = BEND0; return all.map((h, i) => { const b = [s, len[i], all[i - 1] ?? 0, h] as const; s += len[i] + gap; return b; }); };
+const BENDS = Object.fromEntries(Object.entries(TURNS).map(([k, l]) => [k, bendsOf(l)])) as Partial<Record<RoadId, ReturnType<typeof bendsOf>>>;
+/** True on the six winding roads, whose land is shaped by distance to the nearest bit of road (see `terrain`). */
+export let winding = false;
 const headingAt = (s: number) => {
+  if (winding) { const l = BENDS[road]!; let h = 0; for (const [a, n, from, to] of l) { if (s < a) break; h = s >= a + n ? to : lerp(from, to, smooth(a, a + n, s)); } return h; }
   if (road === 'mesa') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.44 * Math.sin(s / 215 + 0.6) + 0.25 * Math.sin(s / 78 + 1));
   if (road === 'riyadh') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.48 * Math.sin(s / 190 + 2) + 0.24 * Math.sin(s / 84));
   if (road === 'coast') return smooth(40, 220, s) * (1 - smooth(2150, 2290, s)) * (0.6 * Math.sin(s / 163 + 0.4) + 0.34 * Math.sin(s / 77 + 2.2)) - 0.95 * smooth(2430, 2600, s);
@@ -25,6 +42,7 @@ const headingAt = (s: number) => {
 /** The hill without its rollers. */
 const trend = (s: number) => { const k = clamp(s / 2230); return lerp(76, 15, k * k * (3 - 2 * k) * 0.5 + k * 0.5); };
 const elevAt = (s: number) => {
+  if (winding) return trend(s) + smooth(60, 200, s) * (1 - smooth(2060, 2230, s)) * (1.5 * Math.sin(s / 71) + 0.4 * Math.sin(s / 31));
   if (road === 'mesa' || road === 'riyadh') return trend(s) + smooth(60, 200, s) * (1 - (road === 'mesa' ? smooth(2100, 2260, s) : smooth(GATE - 260, GATE - 20, s))) * (1.9 * Math.sin(s / 74) + 0.5 * Math.sin(s / 33));
   if (road === 'coast') { const k = clamp(s / 2230); return lerp(76, 15, k * k * (3 - 2 * k) * 0.5 + k * 0.5) + smooth(60, 200, s) * (1 - smooth(2100, 2260, s)) * (1.9 * Math.sin(s / 82) + 0.6 * Math.sin(s / 37)); }
   const w = smooth(60, 200, s) * (1 - smooth(CALM0, HILL, s));
@@ -39,9 +57,16 @@ function trace() {
 }
 trace();
 /** Everything in this module describes the chosen road from here on. Call it before building a race. */
-export function setRoad(r: RoadId) { if (r === road) return; road = r; trace(); }
+export function setRoad(r: RoadId) { if (r === road) return; road = r; winding = isNew(r); trace(); if (winding) level(); }
+/** Height of the country by world z for the winding roads: where bends double back it takes the lowest stretch, then it is smoothed. */
+const PB = 8, plainY: number[] = []; let plainZ = 0;
+function level() {
+  plainZ = -Infinity; let end = Infinity; for (let i = 0; i <= N; i++) { plainZ = Math.max(plainZ, Z[i]); end = Math.min(end, Z[i]); } const n = Math.ceil((plainZ - end) / PB) + 1; let y = new Array<number>(n).fill(Infinity);
+  for (let i = 0; i <= N; i++) { const k = Math.round((plainZ - Z[i]) / PB); y[k] = Math.min(y[k], trend(S0 + i * DS)); } for (let i = 1; i < n; i++) if (y[i] === Infinity) y[i] = y[i - 1];
+  for (let i = 1; i < n; i++) y[i] = Math.min(y[i], y[i - 1]); for (let p = 0; p < 3; p++) y = y.map((_, i) => { let a = 0; for (let j = -7; j <= 7; j++) a += y[clamp(i + j, 0, n - 1)]; return a / 15; }); plainY.length = 0; for (const v of y) plainY.push(v - 7);
+}
 /** Height of the open country at world z, for the desert roads: it falls with the hill, a little below the road. */
-export function plain(z: number) { let a = 0, b = N; while (b - a > 1) { const m = (a + b) >> 1; if (Z[m] > z) a = m; else b = m; } const s = S0 + a * DS + (Z[a] - z > 0 ? Math.min(DS, Z[a] - z) : 0); return trend(s) - (road === 'riyadh' ? lerp(4.5, 2.2, smooth(GATE - 200, GATE + 60, s)) : 4.5); }
+export function plain(z: number) { if (winding) { const f = clamp((plainZ - z) / PB, 0, plainY.length - 1.001), i = Math.floor(f); return lerp(plainY[i], plainY[i + 1], f - i); } let a = 0, b = N; while (b - a > 1) { const m = (a + b) >> 1; if (Z[m] > z) a = m; else b = m; } const s = S0 + a * DS + (Z[a] - z > 0 ? Math.min(DS, Z[a] - z) : 0); return trend(s) - (road === 'riyadh' ? lerp(4.5, 2.2, smooth(GATE - 200, GATE + 60, s)) : 4.5); }
 export interface P3 { x: number; y: number; z: number }
 export const heading = headingAt;
 export const slope = (s: number) => (elevAt(s + 1) - elevAt(s - 1)) / 2;
@@ -52,7 +77,7 @@ export function centre(s: number) {
   return { x: lerp(X[i], X[i + 1], k), z: lerp(Z[i], Z[i + 1], k) };
 }
 /** Superelevation: bends tilt gently toward the inside. */
-export const bank = (s: number) => clamp(curvature(s) * -4.2, -0.05, 0.05);
+export const bank = (s: number) => (winding ? clamp(curvature(s) * -4.4, -0.075, 0.075) : clamp(curvature(s) * -4.2, -0.05, 0.05));
 export function place<T extends P3>(s: number, t: number, h: number, out: T): T {
   const c = centre(s), a = headingAt(s);
   out.x = c.x + Math.cos(a) * t; out.z = c.z + Math.sin(a) * t; out.y = elevAt(s) + h + bank(s) * clamp(t, -12, 12);
@@ -71,7 +96,16 @@ export const urban = (s: number) => Math.max(1 - smooth(CITY - 10, CITY + 80, s)
 export const hasWalk = (s: number) => { const z = zoneAt(s); return z === 'city' || z === 'town'; };
 
 /** Terrain height relative to the road centre, for |t| beyond the paved width. */
+/** How hilly the country beside each winding road is: [height of the mounds, their size, extra rise on the left]. */
+const HILLS: Partial<Record<RoadId, [number, number, number]>> = { snow: [17, 0.014, 5], blossom: [7, 0.012, 2], japan: [12, 0.013, 5], korea: [13, 0.012, 4], china: [12, 0.013, 3], jungle: [15, 0.017, 3] };
+/** Height of the land at a point of the world on a winding road. The same everywhere, whichever stretch asks, so two arms of a bend meet without a seam. */
+export function country(x: number, z: number, n = nearest(x, z)) {
+  const a = n.d, [tall, size, left] = HILLS[road]!, y = elevAt(n.s), g = plain(z), lump = Math.max(0, fbm(x * size + 11, z * size + 71, 3) - 0.36);
+  const near = y + bank(n.s) * clamp(n.t, -12, 12) * (1 - smooth(10.5, 22, a)) + smooth(10.6, 30, a) * (lump * tall * 0.7 + (n.t < 0 ? left * 0.3 : 0)), far = g + 1.2 + lump * tall * 1.6;
+  return Math.max(lerp(near, far, smooth(26, 96, a)), g + 0.45);
+}
 export function terrain(s: number, t: number, x: number, z: number) {
+  if (winding) { const n = nearest(x, z), y = country(x, z, n) - elevAt(s); return n.d < 10.4 && Math.abs(n.s - s) > 25 ? Math.min(y, elevAt(n.s) - elevAt(s)) - 1.4 : y; } // under the other arm of a bend the land ducks below its paving
   if (road === 'mesa' || road === 'riyadh') {
     const a = Math.abs(t), y = elevAt(s), g = plain(z) - y, n = fbm(x * 0.013 + 4, z * 0.013 + 60, 3) - 0.5, city = road === 'riyadh' ? smooth(GATE - 90, GATE - 10, s) : 0;
     const dune = road === 'riyadh' ? Math.pow(Math.max(0, fbm(x * 0.011 + 30, z * 0.017 + 70, 3) - 0.42), 1.2) * (t < 0 ? 62 : 34) : Math.max(0, n) * 16, wild = lerp(smooth(9.5, 26, a) * (n * 5 + dune), g + 0.6 + dune * (1 - smooth(74, 99, a)), smooth(26, 92, a));

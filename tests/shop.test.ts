@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanAvatar, FACE_MAX } from '../shared/avatar';
 import { buy, coins, earn, fabricItem, has, parkCoins, spend, unpaid } from '../src/shop';
 import { CHARS, dressUp, outfits, PREMIUM, wear } from '../src/skater/wardrobe';
-import { CLOTHS, DECKS, FABRICS, HAIRS, packLook, PLAIN, readLook } from '../src/skater/wardrobe-items';
+import { CLOTHS, DECKS, FABRICS, HAIRS, HATS, packLook, PLAIN, readLook } from '../src/skater/wardrobe-items';
 import { parseScore } from '../worker/validate';
 const store = new Map<string, string>(); beforeEach(() => { store.clear(); vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }); });
-const full = { hair: HAIRS.length - 1, top: CLOTHS.length - 1, pants: 3, deck: DECKS.length - 1 };
+const full = { hair: HAIRS.length - 1, top: CLOTHS.length - 1, pants: 3, deck: DECKS.length - 1, hat: HATS.length - 1, back: 1 };
 describe('looks', () => {
   it('every look survives the trip through a room and fits its outfit field', () => { for (const o of outfits()) { const d = dressUp(o, full), back = wear(o.rider, d.id); expect(d.id).toMatch(/^[a-z0-9-]{2,40}$/); expect(back).toEqual(d); expect(readLook(d.id)).toEqual({ id: o.id, x: full }); } });
   it('nonsense in a look falls back to the plain outfit', () => { expect(readLook('kai-sunline--hzbz').x).toEqual(PLAIN); expect(wear('kai', 'mika-coral--h3').rider).toBe('kai'); expect(wear('kai', 'nope').fabric).toBeUndefined(); expect(packLook('a', PLAIN)).toBe('a'); });

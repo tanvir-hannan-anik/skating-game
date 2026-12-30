@@ -54,6 +54,11 @@ Streets are planned on a straight grid (`grid.ts`) and then bent (`warp.ts`). Ru
 
 `src/race/roads.ts` lists them and `setRoad` in `track.ts` switches the route; all have the same length and drop, so scores compare. Bridge hill is built by `scenery.ts`. Sky coast (`coast.ts`), Red valley (`mesa.ts`, Monument Valley) and Riyadh highway (`riyadh.ts`, dunes then the city) are cel-shaded and share one workshop, `cel.ts`: vertex colours, no ground textures, few draw calls, light enough for weak phones. Their skies are painted by `tools/skypaint/paint.py`, their light is in `weather.ts`. To add a road: an id in `ROAD_IDS`, a heading, height and terrain in `track.ts`, looks in `ROAD_LOOKS`, a builder in `BUILD` (`mode.ts`), and `road-<id>.webp`. Online the host picks the road in the lobby. Cones tip over when hit (`tumble.ts`) and barely slow the rider.
 
+### Winding roads and publishing
+Winter pass, Blossom dusk, Old Kyoto lane, Hanok village, Lantern valley and Deep jungle share one builder, `src/race/lands.ts`, with a theme for each (plants, lots, roadside, finish, horizon) and a building kit in `halls.ts`. Their bends are lists of directions in `track.ts` (`TURNS`), and `country()` shapes the land from the distance to the nearest bit of road, so two arms of a bend meet without a seam. They load as a separate file.
+
+`settings.roads` says which roads players may ride; new ones start hidden. The admin page Maps publishes or hides a road, and its "Try it" link (`/?try=snow`) unlocks every road for a signed-in admin only. Rooms accept published roads only, and `wanted()` in `pack.ts` keeps the files of hidden roads out of the background download.
+
 ## Black screens
 
 GLSL leaves some maths undefined (`pow` of a negative number, `normalize` of a zero vector): one graphics chip gives a harmless value, another gives NaN, and the bloom spreads a single NaN pixel over the whole screen. `src/core/safe.ts` removes such pixels at the end of every built-in material and again before the bloom, tests at start that the wanted buffers really give a picture, and watches the finished picture while playing: if it stays black, the drawing chain is rebuilt with simpler buffers without leaving the race (remembered as `ember.plain` in local storage). In shaders write `x*x`, never `pow(x,2.)`; `tests/safe.test.ts` checks this.
@@ -73,6 +78,9 @@ The host makes a room and shares `/?room=CODE`; opening that link joins it. `wor
 ## Wardrobe
 
 Three tabs: character and hair, outfit and colours, board. Six riders with four modelled outfits each (`src/skater/wardrobe.ts`), plus six animated fabrics, dyes and boards in `src/skater/wardrobe-items.ts`. Fabrics are drawn in the rider shader (`chr.ts`); capes and scarves are simulated cloth (`drape.ts`). Deck graphics are painted in code (`deckart.ts`, also the shop thumbnails) and premium boards leave a trail (`trail.ts`). A look travels online inside the outfit id, as list positions (`kai-inferno--h5b8`), so only ever append to those lists. Coins collected in races and earned in the stadium pay for the premium items; they are stored on the device and buy looks only. The admin portal can rename or hide them, add recoloured versions, and set prices and discounts without a deploy: `shared/prices.ts` holds the rules (the bigger of the item's discount and the store-wide sale applies, the starter rider stays free, and what a player already wears stays theirs). New garments come from `tools/charlab/roster.ts` (see below).
+
+### Hats, board trails and pictures
+`src/skater/hats.ts` models the headwear on the head bone; `tuck` in `chr.ts` presses the hair under it. A look stores the hat as `c` and a backwards peak as `r`. `trail.ts` draws what premium boards leave behind: a strip on the road plus puffs that move on the graphics chip. Outfits and hats are chosen by picture: after changing a model, open `/tools/shoplab/index.html` on the dev server, export the pictures and run `python tools/shoplab/save.py`.
 
 ## Stadiums
 

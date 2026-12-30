@@ -15,7 +15,7 @@ const PUFFS: Record<TrailId, Puff[]> = {
   bolt: [[0, 34, 0.13, 0.95, 0.86, 0, 0], [1, 60, 0.5, 0.028, 0.7, 1.9, 2.4], [2, 12, 0.3, 0.6, 0.86, 0.1, 0.2]],
 };
 const N = 34, MAX = 150, a = new T.Vector3(), up = new T.Vector3(), side = new T.Vector3(), fwd = new T.Vector3();
-const NOISE = `float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); } float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); } float fb(vec2 p){ return n(p)*.55+n(p*2.1+7.)*.3+n(p*4.3+3.)*.15; }`;
+const NOISE = `float sq(float x){ return x*x; } float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); } float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); } float fb(vec2 p){ return n(p)*.55+n(p*2.1+7.)*.3+n(p*4.3+3.)*.15; }`;
 /** What premium boards leave behind: a glowing strip that lies on the road along the path the board really took, and soft puffs, sparks, flakes or arcs thrown off its tail. */
 export class Trail {
   mesh = new T.Group(); private strip: T.Mesh; private pts: { p: T.Vector3; s: T.Vector3; u: T.Vector3; t: number; k: number }[] = []; private pos: T.BufferAttribute; private inf: T.BufferAttribute; private st: (typeof STYLE)[TrailId]; private m: T.ShaderMaterial;
@@ -82,19 +82,19 @@ export class Trail {
           else { float s=smoothstep(1.,.15,d+(fb(u*1.6+sd+q.w*.7)-.5)*1.1)*smoothstep(0.,.35,age)*(1.-age); al=s*.2; c=mix(vec3(.05,.035,.04),vec3(.5,.12,.03),(1.-age)*.45)*al; }
         #elif KIND==2
           if(k<.5){ float f=fb(u*1.5+sd+q.w*.35), s=smoothstep(1.,.0,d+(f-.5)*.9); s*=s*(1.-age)*smoothstep(0.,.18,age); c=mix(c1,c2,smoothstep(.35,.65,fb(u*1.1+sd*2.)))*s*.62; al=s*.08; }
-          else { float tw=.3+.7*pow(.5+.5*sin(q.w*(6.+fract(sd)*9.)+sd),2.), arm=.035/(abs(u.x)*abs(u.y)*22.+d*d*1.4+.035); float s=arm*smoothstep(1.,.35,d); c=(mix(c2,vec3(1.),.55)*s*1.25+vec3(1.)*smoothstep(.2,.0,d)*1.6)*tw*(1.-age*age); }
+          else { float tw=.3+.7*sq(.5+.5*sin(q.w*(6.+fract(sd)*9.)+sd)), arm=.035/(abs(u.x)*abs(u.y)*22.+d*d*1.4+.035); float s=arm*smoothstep(1.,.35,d); c=(mix(c2,vec3(1.),.55)*s*1.25+vec3(1.)*smoothstep(.2,.0,d)*1.6)*tw*(1.-age*age); }
         #elif KIND==3
           if(k<.5){ float s=pow(max(0.,1.-d),2.2)*(1.-age); c=mix(c1,c2,fract(sd))*s*.35; } else { float s=smoothstep(1.,.0,abs(u.x))*smoothstep(1.,.2,abs(u.y)); c=(mix(fract(sd)>.5?c1:c2,vec3(1.),.35)*s*2.2+vec3(1.)*s*s)*(1.-age); }
         #elif KIND==4
-          float g=max(0.,1.-d); c=(mix(c1,c2,fract(sd))*pow(g,2.)*1.6+vec3(1.)*smoothstep(.25,.0,d))*(1.-age)*smoothstep(0.,.15,age)*(.5+.5*sin(q.w*7.+sd));
+          float g=max(0.,1.-d); c=(mix(c1,c2,fract(sd))*sq(g)*1.6+vec3(1.)*smoothstep(.25,.0,d))*(1.-age)*smoothstep(0.,.15,age)*(.5+.5*sin(q.w*7.+sd));
         #elif KIND==5
           if(k<.5){ float s=smoothstep(1.,.0,d+(fb(u*1.4+sd+q.w*.5)-.5)*1.)*(1.-age)*smoothstep(0.,.2,age); al=s*.3; c=mix(vec3(.72,.86,.98),c1,.3)*al*1.25; }
-          else if(k<1.5){ float an=atan(u.y,u.x), se=1.0472, w=abs(mod(an+se*.5,se)-se*.5); vec2 p=vec2(cos(w),sin(w))*d; float l=smoothstep(.075,.02,p.y)*step(p.x,.94); for(int i=0;i<3;i++){ float b=.34+float(i)*.22; vec2 e=p-vec2(b,0.); float al2=dot(e,vec2(.62,.78)), pe=abs(dot(e,vec2(-.78,.62))); l=max(l,smoothstep(.06,.015,pe)*step(0.,al2)*step(al2,.3-float(i)*.06)); } l=max(l,smoothstep(.16,.1,d)); float s=l*(1.-age*age); c=vec3(.9,.97,1.)*s*1.35; al=s*.45; c+=c1*pow(max(0.,1.-d),2.)*.4*(1.-age); }
+          else if(k<1.5){ float an=atan(u.y,u.x), se=1.0472, w=abs(mod(an+se*.5,se)-se*.5); vec2 p=vec2(cos(w),sin(w))*d; float l=smoothstep(.075,.02,p.y)*step(p.x,.94); for(int i=0;i<3;i++){ float b=.34+float(i)*.22; vec2 e=p-vec2(b,0.); float al2=dot(e,vec2(.62,.78)), pe=abs(dot(e,vec2(-.78,.62))); l=max(l,smoothstep(.06,.015,pe)*step(0.,al2)*step(al2,.3-float(i)*.06)); } l=max(l,smoothstep(.16,.1,d)); float s=l*(1.-age*age); c=vec3(.9,.97,1.)*s*1.35; al=s*.45; c+=c1*sq(max(0.,1.-d))*.4*(1.-age); }
           else { float y=u.y*.5+.5, w=(1.-y)*.95+.02, in1=smoothstep(w,w-.12,abs(u.x)); float fac=u.x+(y-.5)*.35>0.?1.:.55; float s=in1*(1.-smoothstep(.7,1.,age)); vec3 ice=mix(c1*.75,vec3(.93,.98,1.),y*.55+.2)*fac; ice+=vec3(1.)*smoothstep(.09,.0,abs(u.x+(y-.5)*.35))*.7+vec3(1.)*smoothstep(.12,.0,abs(abs(u.x)-w+.05))*.45; al=s*.62; c=ice*s*.95; }
         #else
           if(k<.5){ float s=floor(t*24.)+sd, x=u.x*2.2+sd, e=1.-u.x*u.x; float y=((n(vec2(x*1.6,s))-.5)*1.1+(n(vec2(x*5.,s+3.))-.5)*.5+(n(vec2(x*15.,s+5.))-.5)*.16)*e; float dd=abs(u.y-y), fk=y+(u.x-.1)*(n(vec2(s,3.))-.5)*2.2, d2=abs(u.y-fk)+step(u.x,.1)*9.; float on=e*(1.-age*age); c=(mix(c1,vec3(.7,.8,1.),.35)*(.0035/(dd*dd+.0035))*1.1+vec3(1.)*smoothstep(.045,.0,dd)*3.)*on; c+=(c2*(.002/(d2*d2+.002))*.7+vec3(1.)*smoothstep(.03,.0,d2)*1.2)*on*(1.-u.x); }
           else if(k<1.5){ float s=smoothstep(1.,.0,abs(u.x))*smoothstep(1.,.1,abs(u.y)); c=(mix(c1,vec3(1.),.45)*s*2.4+vec3(1.)*s*s)*(1.-age)*(.6+.4*sin(q.w*60.+sd)); }
-          else { float s=pow(max(0.,1.-d),2.)*(1.-age); c=mix(c1,c2,.5)*s*.5*(.4+.6*h(vec2(floor(t*20.),sd))); }
+          else { float s=sq(max(0.,1.-d))*(1.-age); c=mix(c1,c2,.5)*s*.5*(.4+.6*h(vec2(floor(t*20.),sd))); }
         #endif
           c*=near; al=clamp(al*near,0.,1.); ${scrub('c')} if(max(al,max(c.r,max(c.g,c.b)))<.004) discard; gl_FragColor=vec4(c,al); }` });
     this.air = new T.Mesh(ig, this.am); this.air.frustumCulled = false; this.air.renderOrder = 20; this.air.name = 'trail'; this.air.layers.enable(1); this.air.visible = false; this.owed = PUFFS[id].map(() => 0); this.mesh.add(this.strip, this.air);

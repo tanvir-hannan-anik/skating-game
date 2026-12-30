@@ -5,7 +5,7 @@ export type Prices = Record<string, PriceRow>;
 export const PRICE_MAX = 100_000, OFF_MAX = 90, NO_SALE: Sale = { off: 0, name: '', until: 0 };
 /** What every new player starts with. These stay free, or nobody could begin. */
 export const STARTER: readonly string[] = ['rider:kai', 'fit:kai-sunline'];
-const KEY = /^(rider|fit|hair|cloth|fabric|deck):[a-z0-9-]{1,40}$/, int = (v: unknown, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(0, Math.round(v))) : undefined);
+const KEY = /^(rider|fit|hair|cloth|fabric|deck|hat):[a-z0-9-]{1,40}$/, int = (v: unknown, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(0, Math.round(v))) : undefined);
 export function cleanPrices(x: unknown): Prices {
   const out: Prices = {}; if (!x || typeof x !== 'object' || Array.isArray(x)) return out; let n = 0;
   for (const [k, v] of Object.entries(x as Record<string, any>)) { if (!KEY.test(k) || STARTER.includes(k) || !v || typeof v !== 'object') continue; const price = int(v.price, PRICE_MAX), off = int(v.off, OFF_MAX), r: PriceRow = {}; if (price !== undefined) r.price = price; if (off) r.off = off; if (r.price === undefined && !r.off) continue; out[k] = r; if (++n >= 600) break; }

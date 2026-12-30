@@ -7,7 +7,8 @@ import { HairSim, animeMaterial, loadChr, measure, outlineMaterial, setLook, tin
 import { sample, type ClipPose } from './clips';
 import { Drape } from './drape';
 import { Trail } from './trail';
-import { DECKS, FABRICS } from './wardrobe-items';
+import { BAND, makeHat } from './hats';
+import { DECKS, FABRICS, HATS } from './wardrobe-items';
 
 export { CHARS, type CharId } from './wardrobe';
 import { CHARS, extrasOf, type Outfit } from './wardrobe';
@@ -42,24 +43,25 @@ export class SkaterRig {
   root = new T.Group(); board!: Board; private b: Record<string, B> = {}; private bind: Record<string, T.Quaternion> = {}; private meshes: T.SkinnedMesh[] = []; private low?: T.SkinnedMesh; private hair!: HairSim; /** live recolouring, used by the outfit editor */ adj!: Tint; readonly gust = { value: 0 }; private footY = 0.09; private skinny = 0.5;
   private s = { crouch: 0.1, lean: 0, steer: 0, grab: 0, fak: 0, air: 0, slide: 0, squash: 0, byaw: 0, arms: 0, speed: 0, party: 0, lift: 0 }; private body = new T.Group(); private mv = [0, 0, 9]; private beat = 0; private lastQ = new T.Quaternion();
   private hl = V(0.3, 1, 0.3); private hr = V(-0.1, 1, -0.4); private hvl = V(); private hvr = V(); private t = Math.random() * 10;
-  private take: ClipPose = { hip: V(), rot: {} }; private drape?: Drape; private trail?: Trail; private shown = 0; private twirl = 1; private deck = -1; private mask = 1; private wet: { value: number } = { value: 0 }; fit!: Outfit;
+  private take: ClipPose = { hip: V(), rot: {} }; private drape?: Drape; private trail?: Trail; private hat?: ReturnType<typeof makeHat>; private worn = ''; private shown = 0; private twirl = 1; private deck = -1; private mask = 1; private wet: { value: number } = { value: 0 }; fit!: Outfit;
   private constructor() { this.root.add(this.blob); }
   /** Put on another look cut from the same model: colours, fabric, cape and board change on the spot. */
   apply(fit: Outfit) {
     this.fit = fit; setLook(this.adj, fit); const own = CHARS.find((c) => c.id === fit.rider)!.board, deck = extrasOf(fit).deck || 1 + own, kind = FABRICS.find((f) => f.id === fit.fabric)?.drape ?? null;
     if (deck !== this.deck) { const old = this.board; this.deck = deck; this.twirl = old ? 0 : 1; const d = DECKS[deck]; this.trail?.dispose(); this.trail = d.trail ? new Trail(d.trail, d.glow ?? [d.ink[1], d.ink[2]]) : undefined; this.board = new Board(d); this.root.add(this.board.g); if (old) { this.board.g.position.copy(old.g.position); this.board.g.quaternion.copy(old.g.quaternion); this.root.remove(old.g); old.dispose(); } }
     if ((this.drape?.kind ?? null) !== kind) { if (this.drape) { this.body.remove(this.drape.mesh); this.drape.dispose(); this.drape = undefined; } if (kind) { this.drape = new Drape(kind, this.gust, this.wet, this.adj); this.body.add(this.drape.mesh); } }
+    const x = extrasOf(fit), hat = x.hat ? `${x.hat}:${x.back}` : ''; if (hat !== this.worn) { this.worn = hat; this.hat?.dispose(); this.hat = undefined; const h = this.b.head; this.adj.hat.value.set(hat ? 1 : 0, h.P0.y, h.P0.z, BAND); if (hat) { this.hat = makeHat(HATS[x.hat], !!x.back, this.gust, this.wet); h.bone.add(this.hat.g); } }
     if (this.mask > 1) this.layer(1);
   }
   /** a premium board draws a light trail; the chase camera steps back to show it */ get trails() { return !!this.trail; }
-  dispose() { this.trail?.dispose(); this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
+  dispose() { this.trail?.dispose(); this.hat?.dispose(); this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
 
   static async load(a: Assets, fit: Outfit, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
     const rig = new SkaterRig(), adj = (rig.adj = tintUniforms(fit.adj)), c = await loadChr(a, fit.model), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
     c.bones.forEach((b, i) => { bones[i].position.copy(b.pos); if (b.parent >= 0) { bones[i].position.sub(c.bones[b.parent].pos); bones[b.parent].add(bones[i]); } });
     const model = rig.body; model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones), map = a.tex(`char/${fit.model}.webp`, true, false); map.flipY = false; await a.ready(map);
     const add = (g: T.BufferGeometry, m: T.Material, order = 0) => { const o = new T.SkinnedMesh(g, m); o.bind(sk, new T.Matrix4()); o.frustumCulled = false; o.castShadow = order === 0; o.receiveShadow = order === 0; o.renderOrder = order; o.userData.cannotReceiveAO = true; model.add(o); return o; };
-    const body = animeMaterial(map, rig.gust, wet, adj); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, adj, true), 2)); rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust), 1));
+    const body = animeMaterial(map, rig.gust, wet, adj); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, adj, true), 2)); rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust, adj), 1));
     c.bones.forEach((b, i) => { if (!b.name.startsWith('hair')) rig.b[b.name] = { bone: bones[i], par: b.parent >= 0 ? c.bones[b.parent].name : '', P0: b.pos.clone(), L: bones[i].position.clone(), R: new T.Quaternion(), P: b.pos.clone() }; });
     rig.measureBody(c.geo, c.bones); rig.capture(); const hi = c.bones.findIndex((b) => b.name === 'head'); rig.hair = new HairSim(c, bones, hi, V(0, 0.095, 0.01), 0.105); rig.root.add(model); rig.wet = wet; adj.avg.value.copy(measure(fit.model, c.geo, map)); rig.apply(fit); rig.update(0.016, restPose()); return rig;
   }
@@ -71,11 +73,11 @@ export class SkaterRig {
     rig.capture(); rig.hair = new HairSim(c, bones, c.bones.findIndex((b) => b.name === 'head'), V(0, 0.095, 0.01), 0.105); rig.root.add(rig.body); rig.board = new Board(DECKS[deck]); rig.root.add(rig.board.g); rig.update(0.016, restPose()); return rig;
   }
   /** Rivals further away use the light mesh, without outline or face layers. */
-  detail(near: boolean, line = near) { for (const m of this.meshes) m.visible = m.renderOrder === 1 ? line : near; const l = this.low; if (l) { near ? l.layers.disable(0) : l.layers.enable(0); l.castShadow = !near; } }
+  detail(near: boolean, line = near) { for (const m of this.meshes) m.visible = m.renderOrder === 1 ? line : near; if (this.hat) this.hat.line.visible = line; const l = this.low; if (l) { near ? l.layers.disable(0) : l.layers.enable(0); l.castShadow = !near; } }
   /** Mirrors only ever see the light mesh and the board. */
   /** soft contact shade that anchors the board to the ground; fades as it lifts off */ ground(h: number) { const m = this.blob.material as T.MeshBasicMaterial; m.opacity = 0.62 * Math.max(0, 1 - h * 2.2); this.blob.visible = m.opacity > 0.02; this.blob.position.y = 0.012 - h; }
   private blob = blobMesh();
-  layer(n: number) { this.mask |= 1 << n; this.drape?.mesh.layers.enable(n); this.board.g.traverse((o) => o.layers.enable(n)); this.low?.layers.enable(n); }
+  layer(n: number) { this.mask |= 1 << n; this.drape?.mesh.layers.enable(n); this.hat?.g.children[0].layers.enable(n); this.board.g.traverse((o) => o.layers.enable(n)); this.low?.layers.enable(n); }
   private capture() {
     const pole = (a: string, b: string, c: string, pv: T.Vector3) => { const A = this.b[a].P0, M = this.b[b].P0, E = this.b[c].P0; this.bind[a] = basis(M.clone().sub(A), pv, new T.Quaternion()).invert(); this.bind[b] = basis(E.clone().sub(M), pv, new T.Quaternion()).invert(); };
     for (const s of ['L', 'R']) { pole(`${s}_thigh`, `${s}_calf`, `${s}_foot`, Zv); pole(`${s}_arm`, `${s}_fore`, `${s}_hand`, V(0, -0.15, -1)); }

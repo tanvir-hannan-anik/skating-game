@@ -11,4 +11,6 @@ export const ROADS: { id: RoadId; name: string; line: string }[] = [
   { id: 'china', name: 'Lantern valley', line: 'China: golden roofs, bamboo, stone peaks, the Wall' },
   { id: 'jungle', name: 'Deep jungle', line: 'Giant trees, tall grass and a lost temple' },
 ];
+/** The painted skies each road uses, one per kind of weather. */
+export const SKIES: Record<RoadId, string[]> = { hill: ['clear', 'autumn', 'rain', 'sunset'], coast: ['coast-clear', 'coast-autumn', 'coast-rain'], mesa: ['mesa-clear', 'mesa-dusk', 'coast-rain'], riyadh: ['riyadh-clear', 'riyadh-dusk', 'coast-rain'], snow: ['snow-clear', 'snow-dusk', 'coast-rain'], blossom: ['blossom-clear', 'blossom-dusk'], japan: ['coast-clear', 'coast-autumn', 'coast-rain'], korea: ['mesa-clear', 'mesa-dusk', 'coast-rain'], china: ['china-mist', 'riyadh-dusk', 'coast-rain'], jungle: ['coast-clear', 'mesa-dusk', 'coast-rain'] };
 export const isRoad = (x: unknown): x is RoadId => ROADS.some((r) => r.id === x);

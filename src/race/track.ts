@@ -31,8 +31,11 @@ const bendsOf = (l: number[]) => { const all = [...l, 0], len = all.map((h, i) =
 const BENDS = Object.fromEntries(Object.entries(TURNS).map(([k, l]) => [k, bendsOf(l)])) as Partial<Record<RoadId, ReturnType<typeof bendsOf>>>;
 /** True on the six winding roads, whose land is shaped by distance to the nearest bit of road (see `terrain`). */
 export let winding = false;
+/** Direction every 25 cm of the chosen winding road: it is asked for hundreds of thousands of times while a world is built. */
+const TURNED = new Float64Array((LENGTH + 300) * 4);
+function turnsOf(r: RoadId) { const l = BENDS[r]!; for (let i = 0; i < TURNED.length; i++) { const s = S0 + i / 4; let h = 0; for (const [a, n, from, to] of l) { if (s < a) break; h = s >= a + n ? to : lerp(from, to, smooth(a, a + n, s)); } TURNED[i] = h; } }
 const headingAt = (s: number) => {
-  if (winding) { const l = BENDS[road]!; let h = 0; for (const [a, n, from, to] of l) { if (s < a) break; h = s >= a + n ? to : lerp(from, to, smooth(a, a + n, s)); } return h; }
+  if (winding) { const f = clamp((s - S0) * 4, 0, TURNED.length - 1.001), i = Math.floor(f); return TURNED[i] + (TURNED[i + 1] - TURNED[i]) * (f - i); }
   if (road === 'mesa') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.44 * Math.sin(s / 215 + 0.6) + 0.25 * Math.sin(s / 78 + 1));
   if (road === 'riyadh') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.48 * Math.sin(s / 190 + 2) + 0.24 * Math.sin(s / 84));
   if (road === 'coast') return smooth(40, 220, s) * (1 - smooth(2150, 2290, s)) * (0.6 * Math.sin(s / 163 + 0.4) + 0.34 * Math.sin(s / 77 + 2.2)) - 0.95 * smooth(2430, 2600, s);
@@ -57,7 +60,7 @@ function trace() {
 }
 trace();
 /** Everything in this module describes the chosen road from here on. Call it before building a race. */
-export function setRoad(r: RoadId) { if (r === road) return; road = r; winding = isNew(r); trace(); if (winding) level(); }
+export function setRoad(r: RoadId) { if (r === road) return; road = r; winding = isNew(r); if (winding) turnsOf(r); trace(); if (winding) level(); }
 /** Height of the country by world z for the winding roads: where bends double back it takes the lowest stretch, then it is smoothed. */
 const PB = 8, plainY: number[] = []; let plainZ = 0;
 function level() {

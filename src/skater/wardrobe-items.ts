@@ -26,10 +26,22 @@ export const DECKS: Deck[] = [
   { id: 'dragon', name: 'Golden dragon', price: 1200, line: 'Breathes fire down the road', ink: ['#5c0f10', '#ff4a1a', '#ffc64a'], art: 'dragon', wheel: '#ffc64a', glow: ['#ff3a10', '#ffd04a'], trail: 'fire' }, { id: 'frost', name: 'Frostbite', price: 1200, line: 'Freezes the ground behind you', ink: ['#a8ddf7', '#4aa8ee', '#ffffff'], art: 'frost', wheel: '#dff6ff', glow: ['#5ab8ff', '#e8fbff'], trail: 'frost' },
   { id: 'aurora', name: 'Northern lights', price: 1400, line: 'Curtains of light rise behind', ink: ['#0c2142', '#3dffb0', '#a86bff'], art: 'aurora', wheel: '#7dffd0', glow: ['#2dffa8', '#9a5cff'], trail: 'aurora' }, { id: 'thunder', name: 'Thunderstruck', price: 1600, line: 'Lightning chases the board', ink: ['#1a1f48', '#7fb4ff', '#c79bff'], art: 'thunder', wheel: '#cfe2ff', glow: ['#5a8cff', '#d6c2ff'], trail: 'bolt' },
 ];
+export type HatKind = 'cap' | 'snapback' | 'trucker' | 'beanie' | 'bucket' | 'straw' | 'cowboy' | 'tophat' | 'santa' | 'beret' | 'kasa' | 'crown';
+export interface Hat { id: string; name: string; price: number; kind: HatKind; /** cloth, trim, badge */ ink: [string, string, string]; mark?: 'flame' | 'star' | 'bolt' | 'E' | 'ears' | 'stripe' }
+const H = (id: string, name: string, price: number, kind: HatKind, ink: Hat['ink'], mark?: Hat['mark']): Hat => ({ id, name, price, kind, ink, mark });
+/** Position in this list travels in a look, so only ever append. */
+export const HATS: Hat[] = [
+  H('none', 'No hat', 0, 'cap', ['#d8cbb4', '#d8cbb4', '#d8cbb4']), H('ember', 'Ember cap', 0, 'cap', ['#e2512f', '#8f2a1c', '#ffd15c'], 'flame'), H('ink', 'Ink cap', 0, 'cap', ['#2b2c38', '#14151d', '#f4efe4'], 'E'), H('sky', 'Sky cap', 60, 'cap', ['#7cc0f2', '#ffffff', '#ffffff'], 'star'), H('blush', 'Blush cap', 60, 'cap', ['#ffb3cd', '#f47fa8', '#ffffff'], 'star'),
+  H('volt', 'Volt snapback', 120, 'snapback', ['#272a3a', '#c8f135', '#c8f135'], 'bolt'), H('royal', 'Royal snapback', 120, 'snapback', ['#3a5fd0', '#ffd24a', '#ffd24a'], 'star'), H('trucker', 'Road trucker', 100, 'trucker', ['#2f7a63', '#fff4dc', '#e2512f'], 'flame'),
+  H('snowball', 'Snowball beanie', 120, 'beanie', ['#d8432f', '#fff6ec', '#ffffff'], 'stripe'), H('kitty', 'Kitty beanie', 180, 'beanie', ['#3a3550', '#57507a', '#ff9ac4'], 'ears'), H('bucket', 'Bucket hat', 140, 'bucket', ['#f2d9a8', '#c79a5c', '#e2512f']), H('straw', 'Summer straw', 160, 'straw', ['#f3d487', '#dcb35c', '#d8432f']), H('beret', 'Artist beret', 160, 'beret', ['#a63446', '#6d1f2f', '#6d1f2f']),
+  H('kasa', 'Rice hat', 180, 'kasa', ['#ecd7a0', '#c9a765', '#b5382c']), H('santa', 'Santa hat', 220, 'santa', ['#d62f2a', '#ffffff', '#ffffff']), H('cowboy', 'Cowboy hat', 240, 'cowboy', ['#a9713f', '#5f3b22', '#f2c14a']), H('tophat', 'Magician top hat', 300, 'tophat', ['#23222e', '#b3324a', '#f2c14a']), H('crown', 'Golden crown', 900, 'crown', ['#ffc93c', '#d8921c', '#ff3f5e']),
+];
+/** Hats with a peak can be worn either way round. */
+export const turns = (h: Hat) => h.kind === 'cap' || h.kind === 'snapback' || h.kind === 'trucker';
 /** What a player changed on top of an outfit, as positions in the lists above. */
-export interface Extras { hair: number; top: number; pants: number; deck: number }
-export const PLAIN: Extras = { hair: 0, top: 0, pants: 0, deck: 0 };
-const KEYS: [keyof Extras, string, readonly unknown[]][] = [['hair', 'h', HAIRS], ['top', 't', CLOTHS], ['pants', 'p', CLOTHS], ['deck', 'b', DECKS]];
+export interface Extras { hair: number; top: number; pants: number; deck: number; hat: number; /** 1 = the peak points backwards */ back: number }
+export const PLAIN: Extras = { hair: 0, top: 0, pants: 0, deck: 0, hat: 0, back: 0 };
+const KEYS: [keyof Extras, string, readonly unknown[]][] = [['hair', 'h', HAIRS], ['top', 't', CLOTHS], ['pants', 'p', CLOTHS], ['deck', 'b', DECKS], ['hat', 'c', HATS], ['back', 'r', [0, 1]]];
 /** `kai-sunline--h3b9`: short enough to travel in the room protocol's outfit field, readable by older clients as an unknown outfit. */
 export const packLook = (id: string, x: Extras) => { const s = KEYS.map(([k, c]) => (x[k] ? c + x[k].toString(36) : '')).join(''); return s ? `${id}--${s}` : id; };
 export function readLook(id: string): { id: string; x: Extras } { const [base, s = ''] = id.split('--'), x = { ...PLAIN }; for (let i = 0; i + 1 < s.length; i += 2) { const e = KEYS.find(([, c]) => c === s[i]), n = parseInt(s[i + 1], 36); if (e && n < e[2].length) x[e[0]] = n; } return { id: base, x }; }

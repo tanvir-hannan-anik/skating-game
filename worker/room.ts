@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { MAX_PLAYERS, MIN_PLAYERS, validState, type Member, type Phase, type RoomView, type ToClient, type ToServer } from '../shared/protocol';
-import { DEFAULTS, ROAD_IDS, cleanName, cleanRoad, type RoadId, type SeasonId, type Settings } from '../shared/settings';
+import { DEFAULTS, cleanName, cleanRoad, openRoads, type RoadId, type SeasonId, type Settings } from '../shared/settings';
 interface M extends Member { pid: string; gone: number }
-interface Saved { code: string; phase: Phase; season: SeasonId; road?: RoadId; host: number; round: number; startAt: number; loadBy: number; endBy: number; idle: number; members: M[]; tune: Settings['race'] }
+interface Saved { code: string; phase: Phase; season: SeasonId; road?: RoadId; /** the roads that were published when the room opened */ roads?: RoadId[]; host: number; round: number; startAt: number; loadBy: number; endBy: number; idle: number; members: M[]; tune: Settings['race'] }
 interface Tag { pid: string | null; n: number; w: number }
 const RIDER = /^[a-z]{2,12}$/, FIT = /^[a-z0-9-]{2,40}$/, MIN_TIME = 55_000, GRACE = 20_000, EMPTY = 10 * 60_000;
 
@@ -11,7 +11,7 @@ export class RaceRoom extends DurableObject {
   private s: Saved | null = null; private ready: Promise<void>;
   constructor(ctx: DurableObjectState, env: unknown) { super(ctx, env as any); this.ready = ctx.blockConcurrencyWhile(async () => { this.s = (await ctx.storage.get<Saved>('s')) ?? null; }); }
   /** false if the code is taken */
-  async open(code: string, season: SeasonId, tune: Settings['race'], road: RoadId = 'hill'): Promise<boolean> { await this.ready; if (this.s) return false; this.s = { code, phase: 'lobby', season, road, host: 0, round: 0, startAt: 0, loadBy: 0, endBy: 0, idle: Date.now() + EMPTY, members: [], tune: tune ?? DEFAULTS.race }; await this.save(); return true; }
+  async open(code: string, season: SeasonId, tune: Settings['race'], road: RoadId = 'hill', roads: RoadId[] = openRoads(DEFAULTS)): Promise<boolean> { await this.ready; if (this.s) return false; this.s = { code, phase: 'lobby', season, road, roads, host: 0, round: 0, startAt: 0, loadBy: 0, endBy: 0, idle: Date.now() + EMPTY, members: [], tune: tune ?? DEFAULTS.race }; await this.save(); return true; }
   async peek() { await this.ready; const s = this.s; return s ? { phase: s.phase, players: s.members.filter((m) => m.online).length, max: MAX_PLAYERS, season: s.season } : null; }
   async fetch(): Promise<Response> {
     await this.ready; const { 0: client, 1: server } = new WebSocketPair(); this.ctx.acceptWebSocket(server); server.serializeAttachment({ pid: null, n: 0, w: 0 } satisfies Tag);
@@ -33,7 +33,7 @@ export class RaceRoom extends DurableObject {
     if (m.t === 's') { if (s.phase !== 'racing' || !validState(m.a)) return; const out = JSON.stringify({ t: 's', i: me.slot, a: m.a } satisfies ToClient); for (const o of this.socks()) if (o.pid && o.pid !== tag.pid) try { o.w.send(out); } catch { /* closing */ } return; }
     if (m.t === 'me') { if (m.name !== undefined) me.name = this.unique(cleanName(m.name) || me.name, me); if (typeof m.rider === 'string' && RIDER.test(m.rider)) me.rider = m.rider; if (typeof m.outfit === 'string' && FIT.test(m.outfit)) me.outfit = m.outfit; if (typeof m.ready === 'boolean') me.ready = m.ready; }
     else if (m.t === 'season' && me.slot === s.host && s.phase === 'lobby' && ['clear', 'autumn', 'rain'].includes(m.v)) s.season = m.v;
-    else if (m.t === 'road' && me.slot === s.host && s.phase === 'lobby' && ROAD_IDS.includes(m.v)) s.road = m.v;
+    else if (m.t === 'road' && me.slot === s.host && s.phase === 'lobby' && (s.roads ?? openRoads(DEFAULTS)).includes(m.v)) s.road = m.v;
     else if (m.t === 'start' && me.slot === s.host && s.phase === 'lobby') { const on = s.members.filter((x) => x.online); if (on.length < MIN_PLAYERS) { this.send(w, { t: 'err', m: 'You need at least two players to start.', fatal: false }); return; } s.phase = 'loading'; s.round++; s.startAt = 0; s.loadBy = now + 60_000; for (const x of s.members) Object.assign(x, { loaded: false, out: !x.online, time: null, coins: 0 }); }
     else if (m.t === 'loaded' && s.phase === 'loading' && m.round === s.round) me.loaded = true;
     else if (m.t === 'fin' && s.phase === 'racing' && m.round === s.round && me.time === null && !me.out) { const real = now - s.startAt; if (real < MIN_TIME) return; me.time = Math.round(Math.min(real, Math.max(real - 3000, Number(m.time) || real))); me.coins = Math.min(400, Math.max(0, Math.round(Number(m.coins) || 0))); if (!s.members.some((x) => x !== me && x.time !== null)) s.endBy = Math.min(s.endBy, now + 45_000); }

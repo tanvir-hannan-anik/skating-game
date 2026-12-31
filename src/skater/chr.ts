@@ -2,26 +2,46 @@ import * as T from 'three';
 import { extrasOf, type Adj, type Hsv, type Outfit } from './wardrobe';
 import { CLOTHS, FABRICS, HAIRS } from './wardrobe-items';
 import TONES from './tones.json';
+import { bodyOf, headOf } from './dresses';
 import { U, type Assets } from '../core/assets';
 import { LOOK, LOOK_GLSL } from '../core/display';
 
 /** Packed character produced by tools/charlab: quantised vertices, three index lists (LOD0, LOD1, face features), skeleton, hair springs. */
-export interface Chr { geo: T.BufferGeometry; low: T.BufferGeometry; face: T.BufferGeometry; bones: { name: string; parent: number; pos: T.Vector3 }[]; springs: { root: number; stiff: number; drag: number }[] }
+export interface Chr { geo: T.BufferGeometry; low: T.BufferGeometry; face: T.BufferGeometry; bones: { name: string; parent: number; pos: T.Vector3 }[]; springs: { root: number; stiff: number; drag: number }[]; /** size and height off the ground this model was made at */ fit: [number, number] }
 /** Models are stored gzipped, less than half the size. Browsers without a built-in unpacker (before iOS 16.4) fetch a small one. */
 export async function gunzip(b: ArrayBuffer): Promise<ArrayBuffer> {
   const h = new Uint8Array(b, 0, 2); if (h[0] !== 0x1f || h[1] !== 0x8b) return b; if (typeof DecompressionStream !== 'undefined') return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   const u = (await import('three/examples/jsm/libs/fflate.module.js')).gunzipSync(new Uint8Array(b)); return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 }
 const cache = new Map<string, Promise<Chr>>();
-export function loadChr(a: Assets, id: string) {
+export function loadChr(a: Assets, id: string, dir = 'char') {
   let p = cache.get(id); if (!p) cache.set(id, (p = (async () => {
-    const buf = await gunzip((await new T.FileLoader(a.manager).setResponseType('arraybuffer').loadAsync(`/assets/char/${id}.chr`)) as ArrayBuffer), hl = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))); let o = 4 + ((hl + 3) & ~3);
+    const buf = await gunzip((await new T.FileLoader(a.manager).setResponseType('arraybuffer').loadAsync(`/assets/${dir}/${id}.chr`)) as ArrayBuffer), hl = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))); let o = 4 + ((hl + 3) & ~3);
     const take = <A,>(C: new (b: ArrayBuffer, o: number, n: number) => A, i: number, bytes: number) => { const r = new C(buf, o, h.lens[i]); o += (h.lens[i] * bytes + 3) & ~3; return r; };
     const P = take(Int16Array, 0, 2), N = take(Int8Array, 1, 1), UV = take(Uint16Array, 2, 2), SI = take(Uint8Array, 3, 1), SW = take(Uint8Array, 4, 1), A = take(Uint8Array, 5, 1), ix = [take(Uint16Array, 6, 2), take(Uint16Array, 7, 2), take(Uint16Array, 8, 2)], pos = new Float32Array(h.n * 3); for (let i = 0; i < h.n; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = (P[i * 4 + c] / 32767) * h.q;
     const at: Record<string, T.BufferAttribute> = { position: new T.BufferAttribute(pos, 3), normal: new T.BufferAttribute(N, 4, true), uv: new T.BufferAttribute(UV, 2, true), skinIndex: new T.BufferAttribute(SI, 4), skinWeight: new T.BufferAttribute(SW, 4, true), aFx: new T.BufferAttribute(A, 4, true) };
     const mk = (i: number) => { const g = new T.BufferGeometry(); for (const k in at) g.setAttribute(k, at[k]); g.setIndex(new T.BufferAttribute(ix[i], 1)); g.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.6); return g; };
-    return { geo: mk(0), low: mk(1), face: mk(2), springs: h.springs, bones: h.bones.map((b: any[]) => ({ name: b[0], parent: b[1], pos: new T.Vector3(b[2], b[3], b[4]) })) };
+    return { geo: mk(0), low: mk(1), face: mk(2), fit: h.fit ?? [1, 0], springs: h.springs, bones: h.bones.map((b: any[]) => ({ name: b[0], parent: b[1], pos: new T.Vector3(b[2], b[3], b[4]) })) };
   })())); p.catch(() => cache.delete(id)); return p;
+}
+const NAMES = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight', 'aFx'];
+/** One model out of two: head, hair and skeleton of a character, clothes and bare skin from an outfit cut for the same body. Shoes differ in height, so the character is set down on the soles of this pair. */
+export function join(h: Chr, d: Chr): Chr {
+  const A = h.geo.attributes, B = d.geo.attributes, nA = A.position.count, k = h.fit[0] / d.fit[0], dy = (h.fit[1] - d.fit[1]) * h.fit[0], keep = new Uint8Array(nA);
+  for (let i = 0; i < nA; i++) { const part = Math.round((A.aFx.getX(i) * 255) / 60), u = A.uv.getX(i), v = A.uv.getY(i); keep[i] = part > 1 || (part === 0 && u > 0.249 && u < 0.501 && v < 0.251) ? 1 : 0; }
+  const map = new Int32Array(nA).fill(-1); let n = 0; const from: number[] = []; for (let i = 0; i < nA; i++) if (keep[i]) { map[i] = n++; from.push(i); }
+  const nB = B.position.count, at: Record<string, T.BufferAttribute> = {}; for (const name of NAMES) { const x = A[name] as T.BufferAttribute, y = B[name] as T.BufferAttribute, w = x.itemSize, arr = new (x.array.constructor as any)((n + nB) * w); from.forEach((i, j) => { for (let c = 0; c < w; c++) arr[j * w + c] = x.array[i * w + c]; }); arr.set(y.array, n * w); at[name] = new T.BufferAttribute(arr, w, x.normalized); }
+  const P = at.position.array; for (let i = 0; i < n; i++) P[i * 3 + 1] += dy; for (let i = n * 3; i < (n + nB) * 3; i++) P[i] *= k;
+  const mk = (g: 'geo' | 'low' | 'face') => { const a = h[g].index!.array, b = d[g].index!.array, out: number[] = []; for (let i = 0; i < a.length; i += 3) if (keep[a[i]] && keep[a[i + 1]] && keep[a[i + 2]]) out.push(map[a[i]], map[a[i + 1]], map[a[i + 2]]); for (let i = 0; i < b.length; i++) out.push(b[i] + n); const o = new T.BufferGeometry(); for (const name of NAMES) o.setAttribute(name, at[name]); o.setIndex(new T.BufferAttribute(Uint16Array.from(out), 1)); o.boundingSphere = new T.Sphere(new T.Vector3(0, 0.9, 0), 1.6); return o; };
+  return { geo: mk('geo'), low: mk('low'), face: mk('face'), springs: h.springs, fit: [h.fit[0], d.fit[1]], bones: h.bones.map((b) => ({ ...b, pos: b.pos.clone().setY(b.pos.y + dy) })) };
+}
+/** The model and picture of a whole look. `own`: the picture belongs to this rider alone and goes when they go. */
+export async function loadLook(a: Assets, fit: Outfit): Promise<{ c: Chr; map: T.Texture; own: boolean }> {
+  if (!fit.dress) { const map = a.tex(`char/${fit.model}.webp`, true, false); map.flipY = false; const [c] = await Promise.all([loadChr(a, fit.model), a.ready(map)]); return { c, map, own: false }; }
+  const head = headOf(fit.rider), wear = `${bodyOf(fit.rider)}-${fit.dress}`, pic = new T.ImageLoader(a.manager), [h, d, hi, di] = await Promise.all([loadChr(a, head), loadChr(a, wear, 'wear'), pic.loadAsync(`/assets/char/${head}.webp`), pic.loadAsync(`/assets/wear/${wear}.webp`)]);
+  // skin, face and hair come from the character, everything else from the outfit, whose picture leaves out the top quarter
+  const S = Math.round(2048 * Math.min(1, a.q.texScale, (a.q.skin ?? 2048) / 2048)), q = S / 4, cv = document.createElement('canvas'); cv.width = cv.height = S; const x = cv.getContext('2d')!; x.imageSmoothingQuality = 'high'; const W = hi.width / 4, D = di.width / 4; x.drawImage(hi, 0, 0, W * 4, W, 0, 0, S, q); x.drawImage(hi, 0, W, W * 2, W, 0, q, q * 2, q); x.drawImage(di, D * 2, 0, D * 2, D, q * 2, q, q * 2, q); x.drawImage(di, 0, D, D * 4, D * 2, 0, q * 2, S, q * 2);
+  const map = new T.CanvasTexture(cv); map.colorSpace = T.SRGBColorSpace; map.anisotropy = a.q.aniso; map.flipY = false; return { c: join(h, d), map, own: true };
 }
 export interface Tint { top: { value: T.Vector3 }; pants: { value: T.Vector3 }; hair: { value: T.Vector3 };
   /** solid dyes: rgb in display space, w = on */ dTop: { value: T.Vector4 }; dPants: { value: T.Vector4 }; dHair: { value: T.Vector4 }; /** average brightness of top, trousers and hair as painted, so a dye keeps folds and seams */ avg: { value: T.Vector3 }; /** animated fabric, animated hair */ fx: { value: T.Vector2 }; /** on, height and depth of the head bone, height of the hat band above it */ hat: { value: T.Vector4 } }

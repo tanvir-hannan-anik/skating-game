@@ -3,7 +3,7 @@ import type { Assets } from '../core/assets';
 import { clamp, damp, lerp, smooth } from '../core/noise';
 import { Board, DECK_TOP } from './board';
 import { dance } from './dance';
-import { HairSim, animeMaterial, loadChr, measure, outlineMaterial, setLook, tintUniforms, type Tint } from './chr';
+import { HairSim, animeMaterial, loadChr, loadLook, type Chr, measure, outlineMaterial, setLook, tintUniforms, type Tint } from './chr';
 import { sample, type ClipPose } from './clips';
 import { Drape } from './drape';
 import { Trail } from './trail';
@@ -54,12 +54,13 @@ export class SkaterRig {
     if (this.mask > 1) this.layer(1);
   }
   /** a premium board draws a light trail; the chase camera steps back to show it */ get trails() { return !!this.trail; }
-  dispose() { this.trail?.dispose(); this.hat?.dispose(); this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
+  /** a joined model and its picture, made for this rider alone */ private mine?: { c: Chr; map: T.Texture };
+  dispose() { if (this.mine) { const { c, map } = this.mine; for (const g of [c.geo, c.low, c.face]) g.dispose(); map.dispose(); } this.trail?.dispose(); this.hat?.dispose(); this.board.dispose(); this.drape?.dispose(); for (const m of [...this.meshes, ...(this.low ? [this.low] : [])]) (m.material as T.Material).dispose(); }
 
   static async load(a: Assets, fit: Outfit, wet: { value: number } = { value: 0 }): Promise<SkaterRig> {
-    const rig = new SkaterRig(), adj = (rig.adj = tintUniforms(fit.adj)), c = await loadChr(a, fit.model), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; });
+    const rig = new SkaterRig(), adj = (rig.adj = tintUniforms(fit.adj)), { c, map, own } = await loadLook(a, fit), bones = c.bones.map((b) => { const o = new T.Bone(); o.name = b.name; return o; }); if (own) rig.mine = { c, map };
     c.bones.forEach((b, i) => { bones[i].position.copy(b.pos); if (b.parent >= 0) { bones[i].position.sub(c.bones[b.parent].pos); bones[b.parent].add(bones[i]); } });
-    const model = rig.body; model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones), map = a.tex(`char/${fit.model}.webp`, true, false); map.flipY = false; await a.ready(map);
+    const model = rig.body; model.add(bones[0]); model.updateMatrixWorld(true); const sk = new T.Skeleton(bones);
     const add = (g: T.BufferGeometry, m: T.Material, order = 0) => { const o = new T.SkinnedMesh(g, m); o.bind(sk, new T.Matrix4()); o.frustumCulled = false; o.castShadow = order === 0; o.receiveShadow = order === 0; o.renderOrder = order; o.userData.cannotReceiveAO = true; model.add(o); return o; };
     const body = animeMaterial(map, rig.gust, wet, adj); rig.meshes.push(add(c.geo, body)); rig.low = add(c.low, body); rig.low.layers.disable(0); rig.meshes.push(add(c.face, animeMaterial(map, rig.gust, wet, adj, true), 2)); rig.meshes.push(add(c.geo, outlineMaterial(map, rig.gust, adj), 1));
     c.bones.forEach((b, i) => { if (!b.name.startsWith('hair')) rig.b[b.name] = { bone: bones[i], par: b.parent >= 0 ? c.bones[b.parent].name : '', P0: b.pos.clone(), L: bones[i].position.clone(), R: new T.Quaternion(), P: b.pos.clone() }; });

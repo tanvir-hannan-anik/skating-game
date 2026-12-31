@@ -1,6 +1,7 @@
 /** The player's coins and what they have bought. Kept on the device: coins buy looks only, never an advantage. */
 import { NO_SALE, quote, type Prices, type Sale } from '../shared/prices';
 import { CHARS, MODELS, outfit, type Outfit } from './skater/wardrobe';
+import { DRESSES, type Dress } from './skater/dresses';
 import { CLOTHS, DECKS, FABRICS, HAIRS, HATS, PLAIN, readLook, type Extras } from './skater/wardrobe-items';
 const PURSE = 'ember.coins', OWN = 'ember.own', GIFT = 100;
 export interface Item { key: string; name: string; price: number; /** price before the discount */ was?: number }
@@ -17,8 +18,9 @@ export function buy(items: Item[]): boolean { const need = items.filter((i) => !
 export const hairItem = (n: number) => item(`hair:${HAIRS[n].id}`, HAIRS[n].name, HAIRS[n].price), clothItem = (n: number) => item(`cloth:${CLOTHS[n].id}`, CLOTHS[n].name, CLOTHS[n].price), deckItem = (n: number) => item(`deck:${DECKS[n].id}`, DECKS[n].name, DECKS[n].price), hatItem = (n: number) => item(`hat:${HATS[n].id}`, HATS[n].name, HATS[n].price);
 /** Riders and ordinary outfits are free unless the admin prices them. */
 export const riderItem = (id: string) => item(`rider:${id}`, CHARS.find((c) => c.id === id)?.name ?? id, 0);
-/** An ordinary outfit, or the animated fabric it is made of. */
-export const fitItem = (o: Outfit): Item => { const id = readLook(o.id).id; return (o.fabric && fabricItem(o.fabric)) || item(`fit:${id}`, outfit(id)?.name ?? o.name, 0); };
+/** An ordinary outfit, or the animated fabric it is made of. Clothes for everyone are bought once for all characters. */
+export const dressItem = (d: Dress): Item => item(`fit:all-${d.key}`, d.name, 0);
+export const fitItem = (o: Outfit): Item => { const id = readLook(o.id).id, d = o.dress && DRESSES.find((x) => x.key === o.dress); return (d && dressItem(d)) || (o.fabric && fabricItem(o.fabric)) || item(`fit:${id}`, outfit(id)?.name ?? o.name, 0); };
 /** Buying an animated fabric unlocks it for every rider. */
 export const fabricItem = (id: string): Item | null => { const f = FABRICS.find((x) => x.id === id); return f ? item(`fabric:${f.id}`, f.name, f.price) : null; };
 /** The parts of a look that still have to be paid for; a colour used twice is paid once. */

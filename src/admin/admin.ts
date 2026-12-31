@@ -6,6 +6,7 @@ import { DEFAULTS, LIMITS, isNew, openRoads, type Roads, type Settings } from '.
 import { MAX_BYTES, PART, TRACKS, audioType, songUrl, type Music } from '../../shared/music';
 import { SEASONS } from '../core/weather-names';
 import { CHARS, MODELS, shift, type Adj, type Hsv, type OutfitRow } from '../skater/wardrobe';
+import { DRESSES } from '../skater/dresses';
 import type { Preview } from './preview';
 import { cleanAvatar } from '../../shared/avatar';
 import { ROADS } from '../race/roads';
@@ -82,6 +83,7 @@ async function pricesPage() {
   const groups: [string, string, Line[]][] = [
     ['Characters', 'Free unless you set a price. The default character is always free, whatever is set here.', CHARS.map((c) => ({ key: `rider:${c.id}`, name: c.name, base: 0, pic: el('img', { src: `/assets/ui/face-${c.id}.webp`, alt: '', width: 34, height: 34 }) }))],
     ['Regular outfits', "Free unless you set a price. Kai's first outfit stays free.", [...MODELS.map((m) => ({ key: `fit:${m.id}`, name: `${byRider(m)}: ${nameOf(m.id, m.name)}`, base: 0, pic: dot(...m.dots) })), ...rows.filter((r) => !MODELS.some((m) => m.id === r.id)).map((r) => { const d = MODELS.find((m) => m.id === r.model)?.dots ?? ['#ccc', '#999']; return { key: `fit:${r.id}`, name: `${byRider(r)}: ${r.name}`, base: 0, pic: dot(shift(d[0], r.adj?.top), shift(d[1], r.adj?.pants)) }; })]],
+    ['Clothes for everyone', 'Free unless you set a price. One purchase fits every character.', DRESSES.map((d) => ({ key: `fit:all-${d.key}`, name: d.name, base: 0, pic: el('img', { src: `/assets/ui/dress-${d.key}.webp`, alt: '', width: 34, height: 45 }) }))],
     ['Animated outfits', 'One purchase fits every character.', FABRICS.map((f) => ({ key: `fabric:${f.id}`, name: f.name, base: f.price, pic: dot(...f.dots) }))],
     ['Skateboards', '', DECKS.slice(1).map((d) => ({ key: `deck:${d.id}`, name: d.name, base: d.price, pic: dot(d.ink[0], d.ink[1]) }))],
     ['Caps and hats', '', HATS.slice(1).map((h) => ({ key: `hat:${h.id}`, name: h.name, base: h.price, pic: el('img', { src: `/assets/ui/hat-${h.id}.webp`, alt: '', width: 45, height: 34 }) }))],

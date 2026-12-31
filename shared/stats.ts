@@ -1,5 +1,5 @@
 /** Play records: what the game reports while it is open, and how a browser's own words become readable names. */
-import { FACES } from './avatar';
+import { RIDER_IDS } from './riders';
 import { ROAD_IDS, cleanName, type SeasonId } from './settings';
 export const PULSE = 30_000, /** no word for this long means the player has gone */ GONE = 75_000, SITE_IDS = ['golden', 'neon', 'harbor'] as const;
 export type RunMode = 'race' | 'park' | 'free' | 'city';
@@ -9,7 +9,7 @@ const ID = /^[a-f0-9]{24}$/, str = (v: unknown, n: number) => cleanName(v, n), i
 function cleanRun(x: any): RunNote | null {
   const mode = one<RunMode>(x?.mode, ['race', 'park', 'free', 'city']), end = one(x?.end, ['live', 'done', 'quit'] as const); if (!mode || !end || !ID.test(x.id)) return null;
   const place = mode === 'city' ? '' : one<string>(x.place, mode === 'race' ? ROAD_IDS : SITE_IDS); if (place === undefined) return null;
-  return { id: x.id, mode, place, season: one<SeasonId>(x.season, ['clear', 'autumn', 'rain']) ?? '', rider: one<string>(x.rider, FACES) ?? '', online: x.online === true, ago: int(x.ago, 86400), secs: int(x.secs, 86400), score: int(x.score, 5_000_000), end };
+  return { id: x.id, mode, place, season: one<SeasonId>(x.season, ['clear', 'autumn', 'rain']) ?? '', rider: one<string>(x.rider, RIDER_IDS) ?? '', online: x.online === true, ago: int(x.ago, 86400), secs: int(x.secs, 86400), score: int(x.score, 5_000_000), end };
 }
 /** Anything in, a safe report out, or null when it is not one. */
 export function cleanPulse(x: any): Pulse | null {

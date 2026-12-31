@@ -1,10 +1,11 @@
+import { RIDER_IDS, RIDERS_OPEN, type Riders } from '../../shared/riders';
 import { NEW_ROADS, type RoadId, type Roads, type SeasonId } from '../../shared/settings';
 import { SKIES } from '../race/roads';
 import type { Outfit } from '../skater/wardrobe';
 import { isTouch } from './quality';
 /** Fetches the whole game (weather, roads, riders, stadiums) before the player needs it, while they are in a menu and never during a run, and keeps it on the device. tools/pwa.ts writes the list; public files are served from the cache by /sw.js. */
 export type File = [path: string, bytes: number, hash: string];
-interface Now { road: RoadId; season: SeasonId; rider: Outfit; /** the open city can be played */ city?: boolean; /** published roads */ roads?: Roads }
+interface Now { road: RoadId; season: SeasonId; rider: Outfit; /** the open city can be played */ city?: boolean; /** published roads */ roads?: Roads; /** characters players can choose */ riders?: Riders }
 const cityArt = (p: string) => /^\/assets\/(city\/|char\/street-)/.test(p);
 export const STORE = 'ember-art', keyOf = ([p, , h]: File) => (p.startsWith('/js/') ? p : `${p}?v=${h}`);
 /** 0 is wanted soonest. */
@@ -14,8 +15,10 @@ export function rank(p: string, n: Now): number {
 }
 /** Files that only roads still waiting to be published need. */
 const waiting = (p: string, roads?: Roads) => { const shut = NEW_ROADS.filter((r) => !roads?.[r]), open = Object.keys(SKIES).filter((r) => !(shut as string[]).includes(r)) as RoadId[]; if (/^\/(js\/(lands|rides)-|assets\/lands\/)/.test(p)) return shut.length === NEW_ROADS.length; const card = /^\/assets\/ui\/road-([a-z]+)\./.exec(p); if (card) return (shut as string[]).includes(card[1]); const sky = /^\/assets\/sky\/([a-z-]+)\./.exec(p)?.[1]; return !!sky && shut.some((r) => SKIES[r].includes(sky)) && !open.some((r) => SKIES[r].includes(sky)); };
-/** What a player can use: no admin pages, nothing of the open city while it is closed, nothing of roads that are not published. */
-export const wanted = (l: File[], city?: boolean, roads?: Roads) => l.filter(([p]) => !/^\/js\/(admin|preview)/.test(p) && (city || !cityArt(p)) && !waiting(p, roads));
+/** Models and pictures of characters the admin does not show. */
+const absent = (p: string, riders: Riders = RIDERS_OPEN) => { const m = /^\/assets\/(?:char\/|ui\/(?:face|fit)-)([a-z]+)[-.]/.exec(p); return !!m && (RIDER_IDS as readonly string[]).includes(m[1]) && !riders[m[1] as keyof Riders]; };
+/** What a player can use: no hidden characters, no admin pages or fitting room, nothing of the open city while it is closed, nothing of roads that are not published. */
+export const wanted = (l: File[], city?: boolean, roads?: Roads, riders?: Riders) => l.filter(([p]) => !/^\/(js\/(admin|preview|fitroom|maker)|assets\/lab\/)/.test(p) && (city || !cityArt(p)) && !waiting(p, roads) && !absent(p, riders));
 /** How many files to fetch at a time. 0: only when the player asks, because the connection is very slow or set to save data. */
 export function lanes(c: { saveData?: boolean; effectiveType?: string } | undefined, touch: boolean): number { return c?.saveData || /2g/.test(c?.effectiveType ?? '') ? 0 : c?.effectiveType === '3g' ? 1 : touch ? 2 : 3; }
 const PARTS: [string, RegExp][] = [['Game and menus', /^\/(js|assets\/ui)\//], ['Weather and skies', /^\/assets\/sky\//], ['Riders and outfits', /^\/assets\/char\/(?!street-)/], ['Roads and stadiums', /^\/assets\/(tex|lands)\//], ['Neon Run', /^\/assets\/(city\/|char\/street-)/]];
@@ -47,7 +50,7 @@ class Pack {
   async start(now: Now) {
     this.now = now; if (!this.able) return;
     try {
-      this.list = wanted(await this.names(), now.city, now.roads); this.have = new Set((await (await caches.open(STORE)).keys()).map((r) => r.url.slice(location.origin.length))); this.show(); await this.adopt(); this.show(); await navigator.serviceWorker.register('/sw.js'); void this.run();
+      this.list = wanted(await this.names(), now.city, now.roads, now.riders); this.have = new Set((await (await caches.open(STORE)).keys()).map((r) => r.url.slice(location.origin.length))); this.show(); await this.adopt(); this.show(); await navigator.serviceWorker.register('/sw.js'); void this.run();
     } catch { /* private windows and old browsers simply load things when needed */ }
     const again = () => void this.run(); (navigator as any).connection?.addEventListener?.('change', again); addEventListener('online', again);
   }

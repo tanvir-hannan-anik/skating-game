@@ -13,8 +13,8 @@ import { Burst, FallingLeaves, Rain } from '../core/particles';
 import { makeSky } from '../core/sky';
 import { disposeScene } from '../race/mode';
 import { DANCES, moveFor } from '../skater/dance';
-import { SkaterRig, restPose, type CharId, type Pose } from '../skater/rig';
-import { wear, type Outfit } from '../skater/wardrobe';
+import { SkaterRig, restPose, type Pose } from '../skater/rig';
+import { rivals, type Outfit } from '../skater/wardrobe';
 import { leafTex } from '../world/trees';
 import { ParkLayout } from './layout';
 import { siteOf, type Site, type SiteId } from './sites';
@@ -38,7 +38,7 @@ export class ParkMode implements Mode {
     m.wetU.value = l.wet * 0.9; WET.uWet.value = l.wet; WET.uPud.value = l.puddles; WET.uRain.value = l.rain; WET.uRefOn.value = 0; WET.uWetN.value.set(0, 1, 0); if (q.mirror && l.puddles) { m.mirror = new Mirror(q.mirror, q.mirrorMsaa, q.thin); m.mirror.slot = WET.tRef; m.mirror.idle = map; WET.tRef.value = m.mirror.rt.texture; WET.uRefM.value = m.mirror.matrix; } else WET.tRef.value = map; if (l.puddles) m.rip = new Ripples(q.ripples, 18, l.rain); U.cloud.value = l.cloud * 0.8;
     const k = m.light; k.color.set(l.key); k.intensity = l.keyI; k.layers.enable(1); k.castShadow = true; k.shadow.mapSize.setScalar(q.shadow); k.position.copy(l.sun); k.shadow.camera.near = 0.5; k.shadow.camera.far = Math.min(q.shadowDist, 130); k.shadow.bias = -0.0004; k.shadow.normalBias = 0.05; k.shadow.radius = l.soft; s.add(k);
     await tick('Pouring concrete'); m.env = buildPark(s, a, q, m.world.layout, l); m.fx = new Burst(q.tier === 'lite' ? 160 : 320, new T.Color(1, 0.82, 0.68)); s.add(m.fx.mesh); m.leaves = new FallingLeaves(Math.round(q.leaves * 0.3 * Math.min(1, l.falling + 0.1)), l.leaves, leafTex(), new T.Color(...l.ambLeaf)); s.add(m.leaves.mesh); if (l.rain) { m.rain = new Rain(q.rain); s.add(m.rain.mesh); }
-    await tick('Waxing the ledges'); const others = (['mika', 'toma', 'rin', 'kai'] as CharId[]).filter((c) => c !== fit.rider).slice(0, q.tier === 'lite' ? 1 : 2), rigs = await Promise.all([fit, ...others.map((o) => wear(o))].map((c) => SkaterRig.load(a, c, m.wetU))); m.rig = rigs[0]; rigs.forEach((g) => { g.layer(1); s.add(g.root); });
+    await tick('Waxing the ledges'); const others = rivals(fit, q.tier === 'lite' ? 1 : 2), rigs = await Promise.all([fit, ...others].map((c) => SkaterRig.load(a, c, m.wetU))); m.rig = rigs[0]; rigs.forEach((g) => { g.layer(1); s.add(g.root); });
     [[...m.site.roam[5], 0.5], [...m.site.roam[1], 1.4]].slice(0, others.length).forEach(([x, z, y], i) => m.npc.push({ k: new ParkSkater(m.world, x, z, y), rig: rigs[i + 1], pose: restPose(), q: new T.Quaternion(), aim: i * 5, t: 0, hold: 0 })); m.sync(1); m.cam(1, true); return m;
   }
   start() { this.player.spawn(...this.site.spawn); this.player.score = this.player.best = 0; this.player.combo = []; this.player.comboPts = 0; this.time = this.secs; this.phase = 'play'; this.yaw = this.site.spawn[2]; this.cam(1, true); }

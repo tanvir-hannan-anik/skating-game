@@ -15,7 +15,7 @@ import { ParkMode } from './park/mode';
 import { RaceMode } from './race/mode';
 import { RoomClient, type RoomEvent } from './race/net';
 import { curvature } from './race/track';
-import { CHARS, isRider, mergeOutfits, wear, type Outfit } from './skater/wardrobe';
+import { CHARS, isRider, mergeOutfits, playable, rivals, roster, setCast, starter, wear, type Outfit } from './skater/wardrobe';
 import { siteOf } from './park/sites';
 import { isRoad } from './race/roads';
 import { pack } from './core/pack';
@@ -30,9 +30,9 @@ import { Player } from './core/music';
 import { playlist } from '../shared/music';
 
 const snd = new Sound(), music = new Player(), input = new Input(), canvas = document.getElementById('c') as HTMLCanvasElement, store = localStorage;
-let parkFit = '', engine: Engine, race: RaceMode | undefined, park: ParkMode | undefined, city: CityMode | undefined, playing: GameMode | null = null, timed = true, busy = false, site: Settings = DEFAULTS;
+let parkFit = '', engine: Engine, race: RaceMode | undefined, park: ParkMode | undefined, city: CityMode | undefined, playing: GameMode | null = null, tryOn: Outfit['rider'] | undefined, timed = true, busy = false, site: Settings = DEFAULTS;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const myFit = (): Outfit => { const r = store.getItem('ember.rider'), who = isRider(r) ? r : 'kai'; return wear(who, store.getItem(`ember.fit.${who}`)); };
+const myFit = (): Outfit => { const who = playable(store.getItem('ember.rider')); return wear(who, store.getItem(`ember.fit.${who}`)); };
 const keepFit = (o: Outfit) => { store.setItem('ember.rider', o.rider); store.setItem(`ember.fit.${o.rider}`, o.id); ui.set.fit = o; };
 const ui = new UI({
   play: (m, t) => void play(m, t), road: (r) => { store.setItem('ember.road', r); ui.set.road = r; void play('race', true); }, friends: () => friends(), dress: () => void dress(), season: (x) => void season(x), quality: (t) => void quality(t), mute: () => { const m = snd.toggle(); music.mute(m); return m; }, click: () => { snd.start(); snd.knock(); },
@@ -43,12 +43,12 @@ music.muted = snd.muted; music.onSong = (s) => ui.nowPlaying(s); for (const e of
 
 // ---- loading
 const steps = 6; let at = 0; const tick = async (t: string) => { ui.loading(true, ++at / steps, t); await new Promise((r) => setTimeout(r, 30)); }, warm = (k: number) => ui.loading(true, (5 + k) / steps, 'Warming the bearings');
-const solo = () => [ui.set.fit, ...CHARS.filter((c) => c.id !== ui.set.fit.rider).slice(0, 3).map((c) => wear(c.id, store.getItem(`ember.fit.${c.id}`)))], nameOf = (o: Outfit) => CHARS.find((c) => c.id === o.rider)!.name;
+const solo = () => [ui.set.fit, ...rivals(ui.set.fit, 3, (r) => store.getItem(`ember.fit.${r}`))], nameOf = (o: Outfit) => CHARS.find((c) => c.id === o.rider)!.name;
 interface Grid { crew: Outfit[]; names: string[]; slots: number[]; season: Season; road: RoadId; tune: Settings['race'] }
 async function load(kind: GameMode, net?: Grid) {
   busy = true; at = 0; ui.loading(true, 0, 'Waxing up'); engine.paused = false; engine.clear(); race = park = city = undefined;
   try {
-    if (kind === 'race') { const crew = net?.crew ?? solo(); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? crew.map(nameOf), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, net?.road ?? ui.set.road, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
+    if (kind === 'race') { const crew = net?.crew ?? solo(), names = crew.map(nameOf); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? names.map((n, i) => { const k = names.slice(0, i).filter((x) => x === n).length; return k ? `${n} ${k + 1}` : n; }), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, net?.road ?? ui.set.road, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
     else if (kind === 'city') { const { CityMode } = await import('./city/mode'); city = await CityMode.load(engine.r, engine.assets, engine.q, snd, tick); city.onEvent = onCity; await tick('Warming the bearings'); await engine.use(city, warm); }
     else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, siteOf(store.getItem('ember.site')).id, tick); parkFit = ui.set.fit.id; park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
     ui.loading(false);
@@ -163,15 +163,15 @@ void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
   ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);
   let known = conf; try { if (conf) store.setItem('ember.site.last', JSON.stringify(conf)); else known = JSON.parse(store.getItem('ember.site.last') ?? 'null'); } catch { /* full or damaged storage */ } // a slow connection keeps the settings of the last visit
-  if (known) { site = cleanSettings(known.settings); mergeOutfits(known.outfits ?? []); setPrices(site.prices, site.sale); } music.use(site.music.on, playlist(site.music)); if (import.meta.env.DEV && new URLSearchParams(location.search).has('city')) site = { ...site, city: true }; /* try the open city locally without the admin switch */
-  // a signed-in admin may ride roads that are not published yet: /?try=snow. Everyone else gets 401 here and sees the ordinary game.
-  const want = new URLSearchParams(location.search).get('try'); if (want !== null) { const ok = import.meta.env.DEV || (await fetch('/api/admin/settings', { signal: AbortSignal.timeout(8000) }).then((r) => r.ok).catch(() => false)); if (ok) { site = { ...site, roads: Object.fromEntries(ROAD_IDS.map((r) => [r, true])) as Settings['roads'] }; if (isRoad(want)) ui.set.road = want; ui.draft = true; } }
+  if (known) { site = cleanSettings(known.settings); mergeOutfits(known.outfits ?? []); setPrices(site.prices, site.sale, site.defaultRider); setCast(site); } music.use(site.music.on, playlist(site.music)); if (import.meta.env.DEV && new URLSearchParams(location.search).has('city')) site = { ...site, city: true }; /* try the open city locally without the admin switch */
+  // a signed-in admin may ride roads and characters that are not published yet: /?try=snow, /?try=leo. Everyone else gets 401 here and sees the ordinary game.
+  const want = new URLSearchParams(location.search).get('try'); if (want !== null) { const ok = import.meta.env.DEV || (await fetch('/api/admin/settings', { signal: AbortSignal.timeout(8000) }).then((r) => r.ok).catch(() => false)); if (ok) { site = { ...site, roads: Object.fromEntries(ROAD_IDS.map((r) => [r, true])) as Settings['roads'] }; if (isRoad(want)) ui.set.road = want; if (isRider(want)) { site = { ...site, defaultRider: want, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; tryOn = want; } else site = { ...site, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; setCast(site); ui.draft = true; } }
   ui.set.road = openRoad(site, ui.set.road); ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
-  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; keepWorn(CHARS.flatMap((k) => { const id = store.getItem(`ember.fit.${k.id}`); return id ? [wear(k.id, id)] : []; })); ui.set.fit = myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };
+  const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; keepWorn(roster().flatMap((k) => { const id = store.getItem(`ember.fit.${k.id}`); return id ? [wear(k.id, id)] : []; })); ui.set.fit = tryOn ? wear(tryOn) : myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };
   // an invite link joins the room straight away; the world loads behind it
   const code = new URLSearchParams(location.search).get('room')?.toUpperCase(); if (code && site.multiplayer && /^[A-Z0-9]{5}$/.test(code)) { connect(code); for (let i = 0; i < 30 && room && !room.room; i++) await new Promise((r) => setTimeout(r, 100)); const r = room?.room; if (r) ui.set.season = r.season;
   if (r?.road) ui.set.road = r.road; } 
-  await load('race'); engine.start(); pack.start({ road: ui.set.road, season: ui.set.season, rider: ui.set.fit, city: site.city, roads: site.roads }); void sendHeld(); addEventListener('online', () => void sendHeld()); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
+  await load('race'); engine.start(); pack.start({ road: ui.set.road, season: ui.set.season, rider: ui.set.fit, city: site.city, roads: site.roads, riders: site.riders }); void sendHeld(); addEventListener('online', () => void sendHeld()); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
   if (sessionStorage.getItem('ember.lowered')) { sessionStorage.removeItem('ember.lowered'); if (!room) ui.ask('Graphics lowered', 'Your device ran out of graphics memory at the last setting, so the game stepped down one level. You can change it in Settings.', 'OK', () => {}); }
 });
 (window as any).__ember = { get engine() { return engine; }, get race() { return race; }, get park() { return park; }, get city() { return city; }, get room() { return room; }, input };

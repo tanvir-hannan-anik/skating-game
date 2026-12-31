@@ -9,3 +9,4 @@ tools/charlab/vrm
 reference
 .asset-cache
 __pycache__
+tools/fitroom/choice*.json

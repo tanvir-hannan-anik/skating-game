@@ -1,13 +1,13 @@
 /** The player's coins and what they have bought. Kept on the device: coins buy looks only, never an advantage. */
 import { NO_SALE, quote, type Prices, type Sale } from '../shared/prices';
-import { CHARS, outfit, type Outfit } from './skater/wardrobe';
+import { CHARS, MODELS, outfit, type Outfit } from './skater/wardrobe';
 import { CLOTHS, DECKS, FABRICS, HAIRS, HATS, PLAIN, readLook, type Extras } from './skater/wardrobe-items';
 const PURSE = 'ember.coins', OWN = 'ember.own', GIFT = 100;
 export interface Item { key: string; name: string; price: number; /** price before the discount */ was?: number }
-let book: Prices = {}, sale: Sale = NO_SALE;
-/** Prices and sale from the admin portal. */
-export const setPrices = (p: Prices, s: Sale) => { book = p; sale = s; };
-const item = (key: string, name: string, base: number): Item => { const q = quote(key, base, book, sale); return { key, name, price: q.price, was: q.off ? q.was : undefined }; };
+let book: Prices = {}, sale: Sale = NO_SALE, first = 'kai';
+/** Prices and sale from the admin portal. The character everyone starts as is free, with one outfit. */
+export const setPrices = (p: Prices, s: Sale, starter = 'kai') => { book = p; sale = s; first = starter; };
+const item = (key: string, name: string, base: number): Item => { const q = quote(key, base, book, sale); if (key === `rider:${first}` || key === `fit:${MODELS.find((m) => m.rider === first)?.id}`) return { key, name, price: 0 }; return { key, name, price: q.price, was: q.off ? q.was : undefined }; };
 const num = (v: string | null, d: number) => { const n = Math.floor(Number(v)); return v !== null && Number.isFinite(n) && n >= 0 ? Math.min(n, 9_999_999) : d; };
 export const coins = () => num(localStorage.getItem(PURSE), GIFT);
 export const earn = (n: number) => { if (n > 0) localStorage.setItem(PURSE, String(coins() + Math.floor(n))); return coins(); };
@@ -19,7 +19,7 @@ export const hairItem = (n: number) => item(`hair:${HAIRS[n].id}`, HAIRS[n].name
 export const riderItem = (id: string) => item(`rider:${id}`, CHARS.find((c) => c.id === id)?.name ?? id, 0);
 /** An ordinary outfit, or the animated fabric it is made of. */
 export const fitItem = (o: Outfit): Item => { const id = readLook(o.id).id; return (o.fabric && fabricItem(o.fabric)) || item(`fit:${id}`, outfit(id)?.name ?? o.name, 0); };
-/** Buying an animated fabric unlocks it for all six riders. */
+/** Buying an animated fabric unlocks it for every rider. */
 export const fabricItem = (id: string): Item | null => { const f = FABRICS.find((x) => x.id === id); return f ? item(`fabric:${f.id}`, f.name, f.price) : null; };
 /** The parts of a look that still have to be paid for; a colour used twice is paid once. */
 export function unpaid(o: Outfit, x: Extras): Item[] { const l = [riderItem(o.rider), fitItem(o), hairItem(x.hair), clothItem(x.top), clothItem(x.pants), deckItem(x.deck), hatItem(x.hat)].filter((i) => !has(i)); return l.filter((i, n) => l.findIndex((j) => j.key === i.key) === n); }

@@ -1,0 +1,11 @@
+import fs from 'node:fs'; import path from 'node:path'; import { gzipSync } from 'node:zlib';
+const D = path.resolve('tools/fitroom'), F = path.join(D, 'choice.json');
+const body = (q, max) => new Promise((ok, no) => { const b = []; let n = 0; q.on('data', (d) => { n += d.length; if (n > max) { no(new Error('big')); q.destroy(); } else b.push(d); }); q.on('end', () => ok(Buffer.concat(b))); q.on('error', no); });
+/** Private fitting room: serves the page on this PC only and keeps the player's picks and marks in choice.json. */
+export default { cacheDir: '.wrangler/fitroom-vite', worker: { format: 'es' }, server: { host: '127.0.0.1', port: 5210, strictPort: true, hmr: false, watch: null }, optimizeDeps: { entries: ['fitroom.html', 'tools/fitroom/maker.ts'] },
+  plugins: [{ name: 'choice', configureServer(s) {
+    s.middlewares.use('/choice', async (q, r) => { if (q.method === 'POST') { try { const j = JSON.parse(await body(q, 8e6)); if (j.v !== 2) throw 0; fs.writeFileSync(F + '.tmp', JSON.stringify(j, null, 1)); fs.renameSync(F + '.tmp', F); r.end('ok'); } catch { r.statusCode = 400; r.end('bad'); } return; } r.setHeader('content-type', 'application/json'); r.end(fs.existsSync(F) ? fs.readFileSync(F) : 'null'); });
+    s.middlewares.use('/thumb/', async (q, r) => { const m = /^\/([a-z0-9-]{1,30})$/.exec(q.url); if (q.method !== 'POST' || !m) { r.statusCode = 400; return r.end(); } fs.writeFileSync(path.join('public/assets/lab/th', m[1] + '.webp'), await body(q, 1e6)); r.end('ok'); });
+    // finished riders go straight into the game's own files
+    s.middlewares.use('/bake/', async (q, r) => { const m = /^\/(char|ui)\/((?:face-|fit-)?[a-z]{2,12}(?:-[a-z]+)?)$/.exec(q.url); if (q.method !== 'POST' || !m) { r.statusCode = 400; return r.end(); } const b = await body(q, 2e7); if (m[1] === 'ui') fs.writeFileSync(`public/assets/ui/${m[2]}.webp`, b); else { const j = JSON.parse(b), un = (x) => Buffer.from(x, 'base64'); fs.writeFileSync(`public/assets/char/${m[2]}.chr`, gzipSync(un(j.chr), { level: 9 })); fs.writeFileSync(`public/assets/char/${m[2]}.webp`, un(j.webp)); } r.end('ok'); });
+    s.middlewares.use((q, r, n) => { if (q.url === '/') { r.statusCode = 302; r.setHeader('location', '/fitroom.html'); return r.end(); } n(); }); } }] };

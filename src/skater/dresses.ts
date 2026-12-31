@@ -1,7 +1,8 @@
+import type { DressKey } from '../../shared/dresses';
 import type { RiderId } from '../../shared/riders';
 /** Outfits every character can wear. Each is cut once per body; the wearer's head, hair and skin are joined to it when it is put on (chr.ts). Made in tools/fitroom. */
-export interface Dress { key: string; name: string; dots: [string, string]; /** its id in the fitting room */ room: string; /** whose own outfit it is */ owner?: RiderId }
-const D = (key: string, room: string, name: string, a: string, b: string, owner?: RiderId): Dress => ({ key, room, name, dots: [a, b], owner });
+export interface Dress { key: DressKey; name: string; dots: [string, string]; /** its id in the fitting room */ room: string; /** whose own outfit it is */ owner?: RiderId }
+const D = (key: DressKey, room: string, name: string, a: string, b: string, owner?: RiderId): Dress => ({ key, room, name, dots: [a, b], owner });
 export const DRESSES: Dress[] = [
   D('ember', 'c1', 'Ember hoodie', '#f3ede1', '#7fa3cc'),
   D('block', 'c2', 'Colour block', '#1fa69a', '#ff7a59'),

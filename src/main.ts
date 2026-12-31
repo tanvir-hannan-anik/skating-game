@@ -1,5 +1,6 @@
 import { whereIs } from './city/names';
 import './core/compat';
+import { DRESS_KEYS } from '../shared/dresses';
 import type { RoomView } from '../shared/protocol';
 import { DEFAULTS, ROAD_IDS, cleanRoad, cleanSettings, openRoad, openRoads, type RoadId, type Settings } from '../shared/settings';
 import type { GameMode } from './api';
@@ -15,7 +16,7 @@ import { ParkMode } from './park/mode';
 import { RaceMode } from './race/mode';
 import { RoomClient, type RoomEvent } from './race/net';
 import { curvature } from './race/track';
-import { CHARS, isRider, mergeOutfits, playable, rivals, roster, setCast, starter, wear, type Outfit } from './skater/wardrobe';
+import { CHARS, isRider, mergeOutfits, playable, rivals, roster, setCast, setDresses, starter, wear, type Outfit } from './skater/wardrobe';
 import { siteOf } from './park/sites';
 import { isRoad } from './race/roads';
 import { pack } from './core/pack';
@@ -163,15 +164,15 @@ void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
   ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);
   let known = conf; try { if (conf) store.setItem('ember.site.last', JSON.stringify(conf)); else known = JSON.parse(store.getItem('ember.site.last') ?? 'null'); } catch { /* full or damaged storage */ } // a slow connection keeps the settings of the last visit
-  if (known) { site = cleanSettings(known.settings); mergeOutfits(known.outfits ?? []); setPrices(site.prices, site.sale, site.defaultRider); setCast(site); } music.use(site.music.on, playlist(site.music)); if (import.meta.env.DEV && new URLSearchParams(location.search).has('city')) site = { ...site, city: true }; /* try the open city locally without the admin switch */
-  // a signed-in admin may ride roads and characters that are not published yet: /?try=snow, /?try=leo. Everyone else gets 401 here and sees the ordinary game.
-  const want = new URLSearchParams(location.search).get('try'); if (want !== null) { const ok = import.meta.env.DEV || (await fetch('/api/admin/settings', { signal: AbortSignal.timeout(8000) }).then((r) => r.ok).catch(() => false)); if (ok) { site = { ...site, roads: Object.fromEntries(ROAD_IDS.map((r) => [r, true])) as Settings['roads'] }; if (isRoad(want)) ui.set.road = want; if (isRider(want)) { site = { ...site, defaultRider: want, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; tryOn = want; } else site = { ...site, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; setCast(site); ui.draft = true; } }
+  if (known) { site = cleanSettings(known.settings); mergeOutfits(known.outfits ?? []); setPrices(site.prices, site.sale, site.defaultRider); setCast(site); setDresses(site.dresses); } music.use(site.music.on, playlist(site.music)); if (import.meta.env.DEV && new URLSearchParams(location.search).has('city')) site = { ...site, city: true }; /* try the open city locally without the admin switch */
+  // a signed-in admin may ride roads, characters and clothes that are not published yet: /?try=snow, /?try=leo. Everyone else gets 401 here and sees the ordinary game.
+  const want = new URLSearchParams(location.search).get('try'); if (want !== null) { const ok = import.meta.env.DEV || (await fetch('/api/admin/settings', { signal: AbortSignal.timeout(8000) }).then((r) => r.ok).catch(() => false)); if (ok) { site = { ...site, roads: Object.fromEntries(ROAD_IDS.map((r) => [r, true])) as Settings['roads'] }; if (isRoad(want)) ui.set.road = want; if (isRider(want)) { site = { ...site, defaultRider: want, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; tryOn = want; } else site = { ...site, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; setCast(site); setDresses(DRESS_KEYS); ui.draft = true; } }
   ui.set.road = openRoad(site, ui.set.road); ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
   const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; keepWorn(roster().flatMap((k) => { const id = store.getItem(`ember.fit.${k.id}`); return id ? [wear(k.id, id)] : []; })); ui.set.fit = tryOn ? wear(tryOn) : myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };
   // an invite link joins the room straight away; the world loads behind it
   const code = new URLSearchParams(location.search).get('room')?.toUpperCase(); if (code && site.multiplayer && /^[A-Z0-9]{5}$/.test(code)) { connect(code); for (let i = 0; i < 30 && room && !room.room; i++) await new Promise((r) => setTimeout(r, 100)); const r = room?.room; if (r) ui.set.season = r.season;
   if (r?.road) ui.set.road = r.road; } 
-  await load('race'); engine.start(); pack.start({ road: ui.set.road, season: ui.set.season, rider: ui.set.fit, city: site.city, roads: site.roads, riders: site.riders }); void sendHeld(); addEventListener('online', () => void sendHeld()); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
+  await load('race'); engine.start(); pack.start({ road: ui.set.road, season: ui.set.season, rider: ui.set.fit, city: site.city, roads: site.roads, riders: site.riders, dresses: site.dresses }); void sendHeld(); addEventListener('online', () => void sendHeld()); if (room) { if (!playing) openLobby(); } else if (!document.querySelector('.menu')) ui.menu();
   if (sessionStorage.getItem('ember.lowered')) { sessionStorage.removeItem('ember.lowered'); if (!room) ui.ask('Graphics lowered', 'Your device ran out of graphics memory at the last setting, so the game stepped down one level. You can change it in Settings.', 'OK', () => {}); }
 });
 (window as any).__ember = { get engine() { return engine; }, get race() { return race; }, get park() { return park; }, get city() { return city; }, get room() { return room; }, input };

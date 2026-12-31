@@ -3,14 +3,15 @@ import { RIDER_IDS, FIRST_RIDERS, cleanCast, openRiders } from '../shared/riders
 import { DEFAULTS, cleanSettings } from '../shared/settings';
 import { wanted, type File } from '../src/core/pack';
 import { fitItem, riderItem, setPrices } from '../src/shop';
+import { DRESS_KEYS, cleanDresses } from '../shared/dresses';
 import { DRESSES, bodyOf, headOf } from '../src/skater/dresses';
-import { CHARS, MODELS, PREMIUM, SHARED, outfit, outfits, playable, rivals, roster, setCast, starter, wear } from '../src/skater/wardrobe';
+import { mergeOutfits, CHARS, MODELS, PREMIUM, SHARED, outfit, outfits, playable, rivals, roster, setCast, setDresses, starter, wear } from '../src/skater/wardrobe';
 import { NO_SALE } from '../shared/prices';
 import { parseScore } from '../worker/validate';
 const files = new Set(Object.keys(import.meta.glob(['../public/assets/ui/*.webp', '../public/assets/char/*', '../public/assets/wear/*'], { query: '?url' })).map((p) => p.slice(3))), existsSync = (p: string) => files.has(p);
 beforeEach(() => vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} }));
 const only = (...on: string[]) => cleanCast({ riders: Object.fromEntries(RIDER_IDS.map((r) => [r, on.includes(r)])), defaultRider: on[0] });
-afterEach(() => { setCast(cleanCast({})); setPrices({}, NO_SALE); });
+afterEach(() => { setDresses([]); setCast(cleanCast({})); setPrices({}, NO_SALE); });
 describe('which characters players see', () => {
   it('new characters start hidden and the first six open, also for settings saved before they existed', () => { for (const s of [DEFAULTS, cleanSettings({}), cleanSettings({ announcement: 'x' })]) { expect(openRiders(s)).toEqual([...FIRST_RIDERS]); expect(s.defaultRider).toBe('kai'); } });
   it('the admin can show any four and choose the default among them', () => { const s = cleanSettings({ riders: { ...only('zed', 'raya', 'shiro', 'kai').riders }, defaultRider: 'zed' }); expect(openRiders(s)).toEqual(['zed', 'kai', 'raya', 'shiro']); });
@@ -24,11 +25,14 @@ describe('files of the characters', () => {
   it('nothing of a hidden character is downloaded', () => { const l: File[] = ['/assets/char/kai-sunline.chr', '/assets/char/leo-own.chr', '/assets/ui/face-leo.webp', '/assets/ui/fit-leo-own.webp', '/assets/ui/fit-kai-sunline.webp', '/assets/char/street-jo.chr', '/assets/ui/hat-ember.webp'].map((p) => [p, 1, 'x']); const got = (r?: any) => wanted(l, true, undefined, r).map((f) => f[0]); expect(got()).not.toContain('/assets/char/leo-own.chr'); expect(got()).toHaveLength(4); expect(got(only('leo').riders)).toEqual(['/assets/char/leo-own.chr', '/assets/ui/face-leo.webp', '/assets/ui/fit-leo-own.webp', '/assets/char/street-jo.chr', '/assets/ui/hat-ember.webp']); });
   it('the fitting room is never downloaded by players', () => { const l: File[] = ['/js/index-1.js', '/js/fitroom-2.js', '/js/maker-3.js', '/assets/lab/Vita.vrm', '/assets/lab/th/w-r1.webp'].map((p) => [p, 1, 'x']); expect(wanted(l, true).map((f) => f[0])).toEqual(['/js/index-1.js']); });
   it('every character can wear every outfit for everyone, once, and all its files are there', () => {
+    setDresses(DRESS_KEYS); expect(DRESSES.map((d) => d.key)).toEqual([...DRESS_KEYS]);
     for (const c of CHARS) { const mine = outfits(c.id).filter((o) => o.dress); expect(mine.length + DRESSES.filter((d) => d.owner === c.id).length).toBe(DRESSES.length); expect(existsSync(`public/assets/char/${headOf(c.id)}.chr`), c.id).toBe(true); expect(new Set(outfits(c.id).map((o) => o.id)).size).toBe(outfits(c.id).length); }
     for (const b of new Set(CHARS.map((c) => bodyOf(c.id)))) for (const d of DRESSES) for (const e of ['chr', 'webp']) expect(existsSync(`public/assets/wear/${b}-${d.key}.${e}`), b + d.key).toBe(true); for (const d of DRESSES) expect(existsSync(`public/assets/ui/dress-${d.key}.webp`), d.key).toBe(true);
     expect(new Set(SHARED.map((o) => o.model)).size).toBe(SHARED.length);
   });
-  it('clothes for everyone are free, and with a price are bought once for all', () => { const a = outfit('kai-ember')!, b = outfit('mika-ember')!; expect(fitItem(a).price).toBe(0); setPrices({ 'fit:all-ember': { price: 90 } }, NO_SALE); expect(fitItem(a)).toEqual(fitItem(b)); expect(fitItem(a).price).toBe(90); expect(fitItem(outfit('kai-sunset')!).price).toBe(0); });
-  it('only clothes cut for the player\'s own body are fetched ahead', () => { const l: File[] = ['/assets/wear/m-ember.chr', '/assets/wear/g-ember.chr', '/js/index-1.js'].map((p) => [p, 1, 'x']); expect(wanted(l, true, undefined, undefined, wear('mika')).map((f) => f[0])).toEqual(['/assets/wear/g-ember.chr', '/js/index-1.js']); });
+  it('clothes for everyone are free, and with a price are bought once for all', () => { setDresses(DRESS_KEYS); const a = outfit('kai-ember')!, b = outfit('mika-ember')!; expect(fitItem(a).price).toBe(0); setPrices({ 'fit:all-ember': { price: 90 } }, NO_SALE); expect(fitItem(a)).toEqual(fitItem(b)); expect(fitItem(a).price).toBe(90); expect(fitItem(outfit('kai-sunset')!).price).toBe(0); });
+  it('no outfit for everyone is there until the admin shows it, also for settings saved before', () => { for (const x of [DEFAULTS, cleanSettings({}), cleanSettings({ dresses: 'all' })]) expect(x.dresses).toEqual([]); expect(outfits().some((o) => o.dress)).toBe(false); expect(cleanDresses(['tech', 'bob', 'ember', 'tech', 4])).toEqual(['ember', 'tech']); });
+  it('only what is shown can be worn, and a hidden outfit gives way to an own one', () => { setDresses(['tech']); expect(outfits('kai').filter((o) => o.dress).map((o) => o.id)).toEqual(['kai-tech']); expect(wear('kai', 'kai-tech').id).toBe('kai-tech'); expect(wear('kai', 'kai-ember').id).toBe('kai-sunline'); setDresses([]); expect(wear('kai', 'kai-tech').id).toBe('kai-sunline'); mergeOutfits([]); expect(outfits().some((o) => o.dress)).toBe(false); setDresses(['tech']); mergeOutfits([]); expect(outfit('mika-tech')).toBeDefined(); });
+  it('of clothes for everyone only those shown, in the player\'s own size, are fetched ahead', () => { const l: File[] = ['/assets/wear/m-ember.chr', '/assets/wear/g-ember.chr', '/assets/wear/g-tech.chr', '/assets/ui/dress-ember.webp', '/assets/ui/dress-tech.webp', '/js/index-1.js'].map((p) => [p, 1, 'x']), get = (d?: string[]) => wanted(l, true, undefined, undefined, wear('mika'), d).map((f) => f[0]); expect(get()).toEqual(['/js/index-1.js']); expect(get(['ember'])).toEqual(['/assets/wear/g-ember.chr', '/assets/ui/dress-ember.webp', '/js/index-1.js']); });
   it('scores of new characters are accepted', () => { expect(parseScore({ mode: 'park', name: 'A', rider: 'shiro', score: 5 })).toMatchObject({ rider: 'shiro' }); expect(parseScore({ mode: 'park', name: 'A', rider: 'bob', score: 5 })).toBe('Unknown rider.'); });
 });

@@ -61,13 +61,15 @@ const CUT: Partial<Record<CharId, [string, string]>> = { kai: ['cloudline', 'sun
 export const PREMIUM: Outfit[] = CHARS.flatMap((c) => FABRICS.map((f, i) => ({ id: `${c.id}-${f.id}`, rider: c.id, model: `${c.id}-${CUT[c.id]?.[i % 2] ?? 'own'}`, name: f.name, dots: f.dots, fabric: f.id })));
 /** Clothes for everyone. Nobody is offered their own outfit twice. */
 export const SHARED: Outfit[] = CHARS.flatMap((c) => DRESSES.filter((d) => d.owner !== c.id).map((d) => ({ id: `${c.id}-${d.key}`, rider: c.id, model: `${c.id}+${d.key}`, name: d.name, dots: d.dots, dress: d.key })));
-let list: Outfit[] = [...MODELS, ...SHARED, ...PREMIUM];
+let list: Outfit[] = [...MODELS, ...PREMIUM], worn: Outfit[] = [];
+/** The outfits for everyone that the admin shows. Whoever wears one that is hidden later goes back to an outfit of their own. */
+export const setDresses = (keys: readonly string[]) => { list = list.filter((o) => !o.dress); worn = SHARED.filter((o) => keys.includes(o.dress!)); list.splice(list.findIndex((o) => o.fabric) < 0 ? list.length : list.findIndex((o) => o.fabric), 0, ...worn); };
 /** Server rows: hidden built-ins, renamed built-ins and extra colourways. */
 export interface OutfitRow { id: string; rider: string; model: string; name: string; adj: Adj | null; enabled: boolean; sort: number }
 export function mergeOutfits(rows: OutfitRow[]) {
   const by = new Map(rows.map((r) => [r.id, r])), out = MODELS.filter((m) => by.get(m.id)?.enabled !== false).map((m) => ({ ...m, name: by.get(m.id)?.name ?? m.name }));
   for (const r of rows) { const m = MODELS.find((x) => x.id === r.model); if (r.enabled && m && !MODELS.some((x) => x.id === r.id)) out.push({ ...m, id: r.id, name: r.name, adj: r.adj ?? undefined, dots: [shift(m.dots[0], r.adj?.top), shift(m.dots[1], r.adj?.pants)] }); }
-  list = [...(out.length ? out : MODELS), ...SHARED.filter((p) => by.get(p.id)?.enabled !== false), ...PREMIUM.filter((p) => by.get(p.id)?.enabled !== false)];
+  list = [...(out.length ? out : MODELS), ...worn, ...PREMIUM.filter((p) => by.get(p.id)?.enabled !== false)];
 }
 export const outfits = (rider?: CharId) => (rider ? list.filter((o) => o.rider === rider) : list);
 export const outfit = (id: string | null | undefined): Outfit | undefined => list.find((o) => o.id === id);

@@ -38,7 +38,7 @@ export const landAt = (s: number, t: number) => { const p = K.place(s, t, 0, V()
 
 export interface Base { road: string; lit: [number, number, number]; dark: [number, number, number]; ridge: [string, string][] }
 export class Cel {
-  mats: Record<string, T.Material>; chunks: { g: T.Group; s: number; fine?: T.Group }[] = []; groves: Grove[] = []; private lawns: { m: T.InstancedMesh; s: number }[] = []; private hedges: { m: T.InstancedMesh; s: number; near: T.BufferGeometry; far: T.BufferGeometry }[] = []; kit!: TreeKit; /** never draw road pieces further than this */ reach = 1e9; private r = rng(5);
+  mats: Record<string, T.Material>; chunks: { g: T.Group; s: number }[] = []; groves: Grove[] = []; private lawns: { m: T.InstancedMesh; s: number }[] = []; private hedges: { m: T.InstancedMesh; s: number; near: T.BufferGeometry; far: T.BufferGeometry }[] = []; kit!: TreeKit; private r = rng(5);
   constructor(readonly scene: T.Scene, readonly q: Quality, readonly look: Look, readonly P: Base, land: ToonKind) {
     const key = new T.Color(look.key); TOON.uKey.value = ((key.r + key.g + key.b) / 3) * look.keyI / Math.PI; TOON.uLit.value.set(...P.lit); TOON.uDark.value.set(...P.dark); TOON.uDrift.value = look.cloud; TOON.uGlow.value = look.rain ? 0.6 : look.pine ? 0 : 1;
     const white = new T.DataTexture(new Uint8Array(16).fill(255), 2, 2); white.needsUpdate = true; const lift = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
@@ -50,7 +50,7 @@ export class Cel {
   }
   lam(o: T.MeshLambertMaterialParameters = {}, kind: ToonKind = 'flat') { return toon(new T.MeshLambertMaterial({ vertexColors: true, ...o }), kind); }
   /** Build the road piece by piece; each piece is hidden as one when it is behind or far ahead. */
-  each(f: (c0: number, c1: number, b: Batch, g: T.Group, fine: Batch) => void) { for (let c0 = -60; c0 < K.LENGTH; c0 += CH) { const c1 = Math.min(c0 + CH, K.LENGTH), g = new T.Group(), b = new Batch(), small = new Batch(), fine = new T.Group(), slot: Cel['chunks'][0] = { g, s: c0 }; this.chunks.push(slot); this.scene.add(g); f(c0, c1, b, g, small); if (small.parts.size) { small.meshes(this.mats, fine, { cast: () => false, receive: true }); g.add(fine); slot.fine = fine; } b.meshes(this.mats, g, { cast: (k) => !['road', 'paint', 'ground', 'sea', 'glow', 'bulb', 'lamp', 'sign'].includes(k), receive: true }); } }
+  each(f: (c0: number, c1: number, b: Batch, g: T.Group) => void) { for (let c0 = -60; c0 < K.LENGTH; c0 += CH) { const c1 = Math.min(c0 + CH, K.LENGTH), g = new T.Group(), b = new Batch(); this.chunks.push({ g, s: c0 }); this.scene.add(g); f(c0, c1, b, g); b.meshes(this.mats, g, { cast: (k) => !['road', 'paint', 'ground', 'sea', 'glow', 'bulb', 'lamp', 'sign'].includes(k), receive: true }); } }
   asphalt(b: Batch, c0: number, c1: number) { b.add('road', strip(c0, c1, 4, () => [-7.9, -4, 0, 4, 7.9].map((t) => [t, 0.035 * (1 - (t / 7.9) ** 2)] as [number, number]), (s, t) => [t / 4, s / 4])); }
   line(b: Batch, col: string, t0: number, w: number, s0: number, s1: number) { b.add('paint', strip(s0, s1, 4, () => [t0 - w / 2, t0 + w / 2].map((t) => [t, 0.035 * (1 - (t0 / 7.9) ** 2) + 0.006] as [number, number]), (s, t) => [t, s]), { color: C(col) }); }
   dashes(b: Batch, col: string, c0: number, c1: number, w = 0.11) { for (let s = Math.ceil(c0 / 12) * 12; s < c1 - 3; s += 12) for (const t of [-3.7, 3.7]) this.line(b, col, t, w, s, s + 3.4); }
@@ -74,26 +74,24 @@ export class Cel {
   }
   /** Open country beyond the strip beside the road; it falls away with the hill (track.ts, plain). */
   plain(b: Batch, near: T.Color, far: T.Color) { const c = new T.Color(); b.add('ground', tint(surface(28, K.winding ? 170 : 90, (u, v, p) => { const x = (u - 0.5) * 6400, z = 900 - v * 6600; p.set(x, K.plain(z), z); return [x, z]; }), (x, _y, z) => c.copy(near).lerp(far, 0.55 * smooth(0.42, 0.62, fbm(x * 0.0016 + 9, z * 0.0016 + 40, 3))))); }
-  /** Paint for things too far away for the haze to be worked out: it is mixed into their colours. */
-  distant() { const wild = K.winding, rm = new T.MeshBasicMaterial({ vertexColors: true, fog: false, side: T.DoubleSide }); rm.onBeforeCompile = (s) => { Object.assign(s.uniforms, LOOK, { tBrush: TOON.tBrush, uLit: TOON.uLit }); if (wild) { /* wooded or rocky slopes instead of flat paper shapes */ s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRP;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vRP=position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRP; uniform sampler2D tBrush; uniform vec3 uLit;').replace('#include <color_fragment>', '#include <color_fragment>\n { float an=atan(vRP.z,vRP.x)*11.459; vec2 q=vec2(an,vRP.y*.013); float a=texture2D(tBrush,q).a, b=texture2D(tBrush,q*3.3+.4).a, c=texture2D(tBrush,vec2(an*.27+vRP.y*.003,vRP.y*.004)).g; diffuseColor.rgb*=(.74+.52*smoothstep(.3,.7,a*.6+b*.4))*(.82+.36*smoothstep(.38,.62,c)); diffuseColor.rgb*=mix(vec3(1.),uLit,.8); }'); } s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${LOOK_GLSL}`).replace('#include <opaque_fragment>', 'outgoingLight=onScreen(outgoingLight);\n#include <opaque_fragment>'); }; rm.customProgramCacheKey = () => (wild ? 'ridge2' : 'ridge'); return rm; }
   /** Hazy ranges that stay on the horizon wherever you are. */
   ridges(shape: (i: number, k: number, N: number) => number, foot = -30) {
-    const hb = new Batch(), N = K.winding ? 420 : 150, c = new T.Color(); this.P.ridge.forEach(([lo, hi], i) => { const R = 1500 + i * 380, A = C(lo), B = C(hi); hb.add('r', tint(surface(N, 3, (u, v, p) => { const k = Math.round(u * N) % N, an = -(k / N) * 6.2832, h = shape(i, k, N); p.set(Math.cos(an) * R, [foot, 4, 0.6 * h, h][Math.round(v * 3)], Math.sin(an) * R); }), (_x, _y, _z, _n, k) => c.copy(B).lerp(A, Math.floor(k / (N + 1)) / 3))); });
-    const rm = this.distant();
+    const hb = new Batch(), N = 150, c = new T.Color(); this.P.ridge.forEach(([lo, hi], i) => { const R = 1500 + i * 380, A = C(lo), B = C(hi); hb.add('r', tint(surface(N, 3, (u, v, p) => { const k = Math.round(u * N) % N, an = -(k / N) * 6.2832, h = shape(i, k, N); p.set(Math.cos(an) * R, [foot, 4, 0.6 * h, h][Math.round(v * 3)], Math.sin(an) * R); }), (_x, _y, _z, _n, k) => c.copy(B).lerp(A, Math.floor(k / (N + 1)) / 3))); });
+    const rm = new T.MeshBasicMaterial({ vertexColors: true, fog: false, side: T.DoubleSide }); rm.onBeforeCompile = (s) => { Object.assign(s.uniforms, LOOK); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${LOOK_GLSL}`).replace('#include <opaque_fragment>', 'outgoingLight=onScreen(outgoingLight);\n#include <opaque_fragment>'); }; rm.customProgramCacheKey = () => 'ridge';
     const ring = new T.Mesh(hb.merged().get('r')!, rm); ring.frustumCulled = false; ring.name = 'ridges'; this.scene.add(ring); return ring;
   }
   /** Far scenery that is always present: one mesh per material. */
   fixed(b: Batch, name: string) { const g = new T.Group(); g.name = name; b.meshes(this.mats, g, { cast: () => false, receive: false }); freeze(g); this.scene.add(g); }
   done(sim: RaceSim, clock: () => number, ring: T.Mesh, ringY: (z: number) => number): RaceScene {
-    const this2 = this, strong = this.q.tier === 'high' || this.q.tier === 'ultra', tiny = new Set<T.Object3D | undefined>(this.chunks.map((c) => c.fine)), { chunks, q, groves, lawns, hedges, scene } = this, yard = obstacleYard(scene, this.mats, clock); yard.relay(sim.obs); const own = new Set<T.Object3D>(chunks.map((c) => c.g));
-    const NOREF = new Set(['road', 'paint', 'sea', 'blades']); scene.traverse((o) => { const m = o as T.InstancedMesh; if (!m.isMesh || NOREF.has(m.name) || (m.parent && tiny.has(m.parent)) || (m.isInstancedMesh && !own.has(m.parent!))) return; m.layers.enable(1); }); // groves pick their own mirror stand-in
+    const { chunks, q, groves, lawns, hedges, scene } = this, yard = obstacleYard(scene, this.mats, clock); yard.relay(sim.obs); const own = new Set<T.Object3D>(chunks.map((c) => c.g));
+    const NOREF = new Set(['road', 'paint', 'sea', 'blades']); scene.traverse((o) => { const m = o as T.InstancedMesh; if (!m.isMesh || NOREF.has(m.name) || (m.isInstancedMesh && !own.has(m.parent!))) return; m.layers.enable(1); }); // groves pick their own mirror stand-in
     for (const c of chunks) freeze(c.g);
     return {
       obstacles: yard.obstacles, blob: softBlob(), leafT: leafTex(), relay: yard.relay,
       near(s, range) { const hid = chunks.filter((c) => c.g.visible && c.s > s + range); for (const c of hid) c.g.visible = false; return () => { for (const c of hid) c.g.visible = true; }; },
       update(_dt, cam, s) {
-        const view = Math.min(this2.reach, Math.max(q.view, 520)); for (const c of chunks) { c.g.visible = c.s + CH > s - 45 && c.s < s + view; if (c.fine) c.fine.visible = c.s + CH > s - 10 && c.s < s + 55; } ring.position.set(cam.x, ringY(cam.z), cam.z);
-        U.lawn.value = q.lawn; for (const l of lawns) l.m.visible = l.s + CH > s - 12 && l.s < s + q.lawn; for (const h of hedges) { const near = h.s + CH > s - 20 && h.s < s + 60; h.m.geometry = near ? h.near : h.far; h.m.castShadow = near && (K.winding ? strong : q.tier !== 'lite'); }
+        const view = Math.max(q.view, 520); for (const c of chunks) c.g.visible = c.s + CH > s - 45 && c.s < s + view; ring.position.set(cam.x, ringY(cam.z), cam.z);
+        U.lawn.value = q.lawn; for (const l of lawns) l.m.visible = l.s + CH > s - 12 && l.s < s + q.lawn; for (const h of hedges) { const near = h.s + CH > s - 20 && h.s < s + 60; h.m.geometry = near ? h.near : h.far; h.m.castShadow = near && q.tier !== 'lite'; }
         for (const gv of groves) gv.update(cam, q.lod, Math.min(q.shadowDist, 120), clamp(q.card, 80, 260), q.lod > 60 ? 110 : 35); yard.update(s);
       },
     };

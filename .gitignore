@@ -8,3 +8,4 @@ reference/*.mp4
 tools/charlab/vrm
 reference
 .asset-cache
+__pycache__

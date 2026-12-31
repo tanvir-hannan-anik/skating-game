@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RIDER_IDS, FIRST_RIDERS, cleanCast, openRiders } from '../shared/riders';
+import { backToStarter, RIDER_IDS, FIRST_RIDERS, cleanCast, openRiders } from '../shared/riders';
 import { DEFAULTS, cleanSettings } from '../shared/settings';
 import { wanted, type File } from '../src/core/pack';
 import { fitItem, riderItem, setPrices } from '../src/shop';
@@ -34,5 +34,6 @@ describe('files of the characters', () => {
   it('no outfit for everyone is there until the admin shows it, also for settings saved before', () => { for (const x of [DEFAULTS, cleanSettings({}), cleanSettings({ dresses: 'all' })]) expect(x.dresses).toEqual([]); expect(outfits().some((o) => o.dress)).toBe(false); expect(cleanDresses(['tech', 'bob', 'ember', 'tech', 4])).toEqual(['ember', 'tech']); });
   it('only what is shown can be worn, and a hidden outfit gives way to an own one', () => { setDresses(['tech']); expect(outfits('kai').filter((o) => o.dress).map((o) => o.id)).toEqual(['kai-tech']); expect(wear('kai', 'kai-tech').id).toBe('kai-tech'); expect(wear('kai', 'kai-ember').id).toBe('kai-sunline'); setDresses([]); expect(wear('kai', 'kai-tech').id).toBe('kai-sunline'); mergeOutfits([]); expect(outfits().some((o) => o.dress)).toBe(false); setDresses(['tech']); mergeOutfits([]); expect(outfit('mika-tech')).toBeDefined(); });
   it('of clothes for everyone only those shown, in the player\'s own size, are fetched ahead', () => { const l: File[] = ['/assets/wear/m-ember.chr', '/assets/wear/g-ember.chr', '/assets/wear/g-tech.chr', '/assets/ui/dress-ember.webp', '/assets/ui/dress-tech.webp', '/js/index-1.js'].map((p) => [p, 1, 'x']), get = (d?: string[]) => wanted(l, true, undefined, undefined, wear('mika'), d).map((f) => f[0]); expect(get()).toEqual(['/js/index-1.js']); expect(get(['ember'])).toEqual(['/assets/wear/g-ember.chr', '/assets/ui/dress-ember.webp', '/js/index-1.js']); });
+  it('sends a device back to the starter once for every time the admin asks', () => { const s = cleanSettings({ defaultRider: 'mika', starterRound: 2 }); expect(s.starterRound).toBe(2); expect(backToStarter(s, null)).toBe(true); expect(backToStarter(s, '1')).toBe(true); expect(backToStarter(s, '2')).toBe(false); expect(backToStarter(cleanSettings({}), null)).toBe(false); for (const x of ['a', -3, 1.5, null]) expect(cleanCast({ starterRound: x }).starterRound).toBe(0); });
   it('scores of new characters are accepted', () => { expect(parseScore({ mode: 'park', name: 'A', rider: 'shiro', score: 5 })).toMatchObject({ rider: 'shiro' }); expect(parseScore({ mode: 'park', name: 'A', rider: 'bob', score: 5 })).toBe('Unknown rider.'); });
 });

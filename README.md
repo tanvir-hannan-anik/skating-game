@@ -57,6 +57,10 @@ Streets are planned on a straight grid (`grid.ts`) and then bent (`warp.ts`). Ru
 ### Winding roads and publishing
 Winter pass, Blossom dusk, Old Kyoto lane, Hanok village, Lantern valley and Deep jungle share one builder, `src/race/lands.ts`, with a theme for each (plants, lots, roadside, finish, horizon) and a building kit in `halls.ts`. Their bends are lists of directions in `track.ts` (`TURNS`), and `country()` shapes the land from the distance to the nearest bit of road, so two arms of a bend meet without a seam. They load as a separate file.
 
+They look natural rather than painted. `src/core/rich.ts` lays sixteen scanned surfaces (Poly Haven, CC0, packed by `tools/lands-textures.py`) over each road's own colours, bends the light with them and lets moss, snow or petals gather on whatever faces up; Lite and Standard read each scan once instead of twice. `flora.ts` grows the trees, grass, logs and rocks, `props.ts` holds the jungle's temples, huts and bridges. Skies come from real captures (`tools/skypaint/capture.py`), except the painted one of Blossom dusk. Repeated things are built once and stamped (`put` in `lands.ts`).
+
+`src/race/traffic.ts` says what drives on each road (jeeps, trucks and quads in the jungle, a plough and snowmobiles in the snow, small carriers in Asia) and how big it is, so the simulation and `src/world/rides.ts` agree. Far vehicles switch to a plain model.
+
 `settings.roads` says which roads players may ride; new ones start hidden. The admin page Maps publishes or hides a road, and its "Try it" link (`/?try=snow`) unlocks every road for a signed-in admin only. Rooms accept published roads only, and `wanted()` in `pack.ts` keeps the files of hidden roads out of the background download.
 
 ## Black screens

@@ -1,4 +1,5 @@
 import { clamp, damp, rng, smooth } from '../core/noise';
+import { RIDE_DIMS, rideOf } from './traffic';
 import { BRIDGE0, BRIDGE1, CURB, FINISH, LANES, ROAD_HALF, START, curvature, hasWalk, LENGTH, reach, road, slope, zoneAt } from './track';
 
 export interface SkInput { steer: number; push: boolean; brake: boolean; jump: boolean; slide: boolean; trick: boolean }
@@ -88,7 +89,7 @@ export class RaceSim {
     for (let i = kinds.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [kinds[i], kinds[j]] = [kinds[j], kinds[i]]; }
     const flip = r() < 0.5 ? 0 : 1; let q = 110 + r() * 50; this.phase = [r(), r()]; for (let i = 0; i < 32; i++) this.pattern.push(r() < 0.5 ? 0 : 1);
     kinds.slice(0, this.tune.traffic).forEach((kind, i) => {
-      const dir: 1 | -1 = (i + flip) % 2 ? 1 : -1, [hl, hw, h] = CAR_DIMS[kind], c: Car = { kind, s: q, x: 0, lane: 0, v: 0, vt: 0, dir, hl, hw, h, brake: false, blink: 0, near: false, color: Math.floor(r() * 1e6) };
+      const dir: 1 | -1 = (i + flip) % 2 ? 1 : -1, ride = rideOf(road, kind), [hl, hw, h] = ride ? RIDE_DIMS[ride] : CAR_DIMS[kind], c: Car = { kind, s: q, x: 0, lane: 0, v: 0, vt: 0, dir, hl, hw, h, brake: false, blink: 0, near: false, color: Math.floor(r() * 1e6) };
       this.deal(c); c.s = this.clear(c); this.cars.push(c); q += 48 + r() * 30;
     });
   }

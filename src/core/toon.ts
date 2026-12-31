@@ -4,7 +4,7 @@ import { LOOK, LOOK_GLSL } from './display';
 /** Flat cel shading: one lit tone, one shaded tone and brushed edges between them. Costs about a third of the physical materials, so weak phones get the same picture as strong PCs. */
 export const TOON = { uKey: { value: 1 }, uLit: { value: new T.Vector3(1, 1, 1) }, uDark: { value: new T.Vector3(0.4, 0.5, 0.7) }, uDrift: { value: 0 }, /** lit windows, 0 by day */ uGlow: { value: 0 }, tBrush: { value: null as T.Texture | null } };
 /** Tileable brush strokes. R: long dry strokes along v, G: soft blotches, B: short dashes along u, A: fine leaves. */
-function brush() {
+export function brushTex() {
   const N = 256, d = new Uint8Array(N * N * 4), H = new Float32Array(4096); let q = 9; for (let i = 0; i < 4096; i++) H[i] = (q = (q * 16807) % 2147483647) / 2147483647;
   const val = (x: number, y: number, cx: number, cy: number, o: number) => { x *= cx / N; y *= cy / N; const a = Math.floor(x), b = Math.floor(y); let u = x - a, v = y - b; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); const h = (i: number, j: number) => H[((((j % cy) * 57 + (i % cx) * 131 + o * 977) % 4096) + 4096) % 4096]; return (h(a, b) * (1 - u) + h(a + 1, b) * u) * (1 - v) + (h(a, b + 1) * (1 - u) + h(a + 1, b + 1) * u) * v; };
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = (y * N + x) * 4, k = (c: number, r: number, s: number) => val(x, y, c, r, s) * 0.5 + val(x, y, c * 2, r * 2, s + 1) * 0.3 + val(x, y, c * 4, r * 4, s + 2) * 0.2; d[o] = 255 * k(20, 3, 1); d[o + 1] = 255 * k(6, 6, 5); d[o + 2] = 255 * k(7, 30, 9); d[o + 3] = 255 * k(26, 26, 13); }
@@ -25,7 +25,7 @@ const KIND: Record<ToonKind, string> = {
 };
 /** Turns a Lambert material into a painted one. Apply after `patch` when the surface also needs puddles or wind. */
 export function toon(m: T.MeshLambertMaterial, kind: ToonKind = 'flat') {
-  TOON.tBrush.value ??= brush(); const prev = m.onBeforeCompile, was = m.customProgramCacheKey?.() ?? '';
+  TOON.tBrush.value ??= brushTex(); const prev = m.onBeforeCompile, was = m.customProgramCacheKey?.() ?? '';
   m.onBeforeCompile = (s, r) => {
     prev?.call(m, s, r); Object.assign(s.uniforms, TOON, LOOK, { uTime: U.time });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTW;').replace('#include <project_vertex>', `#include <project_vertex>

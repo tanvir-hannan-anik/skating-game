@@ -16,7 +16,8 @@ import { boardName, postRun, willRetry, type Run } from '../board';
 import { downloadButton, downloads } from './downloads';
 import { CityMap } from './citymap';
 import type { CitySim } from '../city/sim';
-import { SITES, siteOf, type SiteId } from '../park/sites';
+import { SITES, type SiteId } from '../park/sites';
+import { mySite, sorted } from '../order';
 import { greet, met, profile } from '../profile';
 import type { Player } from '../core/music';
 import { THEME, TRACKS, type Song } from '../../shared/music';
@@ -80,15 +81,15 @@ export class UI {
   netMenu(leave: () => void) { this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, 'Still racing'), el('p', { class: 'dim', style: 'margin-bottom:16px' }, "Online races don't pause."), el('div', { class: 'stack' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => this.over() }, 'Keep skating'), el('button', { class: 'btn', onclick: leave }, 'Leave the race'))))); }
   ask(title: string, text: string, label: string, go: () => void) { this.over(el('div', { class: 'screen over' }, el('div', { class: 'panel' }, el('h2', {}, title), el('p', { style: 'margin-bottom:18px' }, text), el('button', { class: 'btn hot', 'data-first': true, onclick: () => { this.over(); go(); } }, label)))); }
   /** the admin is looking at roads that are not published yet */ draft = false;
-  roads() { return ROADS.filter((r) => this.site.roads[r.id]); }
+  roads() { return sorted('road', ROADS, (r) => r.id).filter((r) => this.site.roads[r.id]); }
   private roadPick() {
     let id = this.set.road; const list = el('div', { class: `sites two2${this.roads().length > 4 ? ' many' : ''}`, role: 'group', 'aria-label': 'Road' }), go = () => { this.over(); this.hooks.road(id); };
     const draw = () => list.replaceChildren(...this.roads().map((s) => el('button', { class: 'sitecard', 'aria-pressed': s.id === id, style: `background-image:url(/assets/ui/road-${s.id}.webp)`, onclick: () => { this.hooks.click(); id = s.id; draw(); } }, el('span', {}, el('b', {}, s.name), el('small', {}, s.line)), isNew(s.id) && el('i', { class: 'newtag' }, 'New')))); draw();
     this.over(el('div', { class: 'screen over', onclick: (e: Event) => e.target === e.currentTarget && this.over() }, el('div', { class: `panel wide${this.roads().length > 4 ? ' picks' : ''}` }, el('h2', {}, 'Pick a road'), this.draft && el('p', { class: 'dim', style: 'margin-bottom:12px' }, 'Admin preview: you see every road. Players only see the ones you publish.'), list, el('div', { class: 'row', style: 'margin-top:18px' }, el('button', { class: 'btn hot', 'data-first': true, onclick: go }, 'Race'), el('button', { class: 'btn', onclick: () => this.over() }, 'Back')))));
   }
   private parkPick() {
-    let id: SiteId = siteOf(localStorage.getItem('ember.site')).id; const list = el('div', { class: 'sites', role: 'group', 'aria-label': 'Stadium' }), go = (timed: boolean) => { localStorage.setItem('ember.site', id); this.over(); this.hooks.play('park', timed); };
-    const draw = () => list.replaceChildren(...SITES.map((s) => el('button', { class: 'sitecard', 'aria-pressed': s.id === id, style: `background-image:url(/assets/ui/site-${s.id}.webp)`, onclick: () => { this.hooks.click(); id = s.id; draw(); } }, el('span', {}, el('b', {}, s.name), el('small', {}, s.line))))); draw();
+    let id: SiteId = mySite().id; const list = el('div', { class: 'sites', role: 'group', 'aria-label': 'Stadium' }), go = (timed: boolean) => { localStorage.setItem('ember.site', id); this.over(); this.hooks.play('park', timed); };
+    const draw = () => list.replaceChildren(...sorted('site', SITES, (s) => s.id).map((s) => el('button', { class: 'sitecard', 'aria-pressed': s.id === id, style: `background-image:url(/assets/ui/site-${s.id}.webp)`, onclick: () => { this.hooks.click(); id = s.id; draw(); } }, el('span', {}, el('b', {}, s.name), el('small', {}, s.line))))); draw();
     this.over(el('div', { class: 'screen over', onclick: (e: Event) => e.target === e.currentTarget && this.over() }, el('div', { class: 'panel wide' }, el('h2', {}, 'Pick a stadium'), list, el('div', { class: 'row', style: 'margin-top:18px' }, el('button', { class: 'btn hot', 'data-first': true, onclick: () => go(true) }, 'Two-minute score run'), el('button', { class: 'btn', onclick: () => go(false) }, 'Free skate'), el('button', { class: 'btn', onclick: () => this.over() }, 'Back')))));
   }
   how(then?: () => void) {

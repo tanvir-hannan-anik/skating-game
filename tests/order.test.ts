@@ -1,0 +1,20 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ORDER_KINDS, arrange, cleanOrder } from '../shared/order';
+import { RIDER_IDS, cleanCast, openRiders } from '../shared/riders';
+import { DEFAULTS, ROAD_IDS, cleanSettings, openRoad, openRoads } from '../shared/settings';
+import { mySite, ranked, setOrder, sorted } from '../src/order';
+import { SITES } from '../src/park/sites';
+import { ROADS } from '../src/race/roads';
+import { playable, roster, setCast, starter } from '../src/skater/wardrobe';
+import { DECKS, HATS, packLook, readLook, PLAIN } from '../src/skater/wardrobe-items';
+let store: Record<string, string> = {}; beforeEach(() => { store = {}; vi.stubGlobal('localStorage', { getItem: (k: string) => store[k] ?? null }); }); afterEach(() => { setOrder({}); setCast(cleanCast({})); });
+describe('the order the admin gives things', () => {
+  it('nothing moves until something is arranged, also for settings saved before', () => { for (const s of [DEFAULTS, cleanSettings({}), cleanSettings({ announcement: 'x' })]) expect(s.order).toEqual({}); expect(sorted('road', ROADS, (r) => r.id)).toEqual(ROADS); expect(ranked('deck', DECKS).map(([, n]) => n)).toEqual(DECKS.map((_, n) => n)); });
+  it('arranged things come first, the rest keep their place behind them, unknown ones are ignored', () => { expect(arrange(['a', 'b', 'c', 'd'], ['c', 'gone', 'a'], (x) => x)).toEqual(['c', 'a', 'b', 'd']); });
+  it('any junk becomes a sound order', () => { expect(cleanOrder(null)).toEqual({}); expect(cleanOrder({ road: 'marine', deck: [1, null, 'koi', 'koi', '<b>', 'x'.repeat(50)], moon: ['a'], hat: [] })).toEqual({ deck: ['koi'] }); expect(cleanOrder({ fit: Array.from({ length: 900 }, (_, i) => `f${i}`) }).fit).toHaveLength(400); });
+  it('a full arrangement of every kind survives being saved', () => { const o = Object.fromEntries(ORDER_KINDS.map((k) => [k, ['b', 'a']])); expect(cleanSettings(JSON.parse(JSON.stringify(cleanSettings({ order: o })))).order).toEqual(o); });
+  it('roads: Marine Drive can lead, and a hidden road never shows however high it stands', () => { const all = Object.fromEntries(ROAD_IDS.map((r) => [r, r !== 'snow'])), s = cleanSettings({ roads: all, order: { road: ['snow', 'marine', 'jungle'] } }); expect(openRoads(s).slice(0, 3)).toEqual(['marine', 'jungle', 'coast']); expect(openRoads(s)).not.toContain('snow'); expect(openRoad(s, 'snow')).toBe('marine'); expect(openRoad(s, 'mesa')).toBe('mesa'); });
+  it('characters follow the order while the starter stays who the admin chose', () => { const c = { ...cleanCast({ defaultRider: 'mika' }), order: { rider: ['rin', 'kai', 'zed'] } }; expect(openRiders(c)).toEqual(['rin', 'kai', 'mika', 'toma', 'yuki', 'sora']); setCast(c); expect(roster()[0].id).toBe('rin'); expect(starter()).toBe('mika'); expect(playable('zed')).toBe('mika'); expect(openRiders(cleanCast({ defaultRider: 'mika' }))[0]).toBe('mika'); expect(RIDER_IDS[0]).toBe('kai'); });
+  it('boards and hats move in the shop but a saved look still means the same board', () => { const look = packLook('kai-sunline', { ...PLAIN, deck: 15, hat: 3 }); setOrder({ deck: ['aurora', 'dragon'], hat: ['crown'] }); const d = ranked('deck', DECKS); expect(d.slice(0, 3).map(([x]) => x.id)).toEqual(['own', 'aurora', 'dragon']); for (const [x, n] of d) expect(DECKS[n]).toBe(x); expect(ranked('hat', HATS).slice(0, 2).map(([x]) => x.id)).toEqual(['none', 'crown']); expect(DECKS[readLook(look).x.deck].id).toBe('dragon'); });
+  it('the first stadium is ready for a newcomer, the last one used for everybody else', () => { expect(mySite().id).toBe(SITES[0].id); setOrder({ site: ['harbor'] }); expect(mySite().id).toBe('harbor'); store['ember.site'] = 'neon'; expect(mySite().id).toBe('neon'); });
+});

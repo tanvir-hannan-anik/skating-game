@@ -3,14 +3,15 @@ import { U } from '../core/assets';
 import { scrub } from '../core/safe';
 import type { TrailId } from './wardrobe-items';
 /** Style number in the shaders; half width of the ground strip at the board and at the tail; height of the two side curtains (0 = none); seconds the strip lingers. */
-const STYLE: Record<TrailId, [number, number, number, number, number]> = { fire: [1, 0.13, 0.4, 0, 0.6], stars: [2, 0.16, 0.7, 0, 0.75], light: [3, 0.15, 0.24, 0, 0.9], aurora: [4, 0.14, 0.7, 1.15, 0.95], frost: [5, 0.16, 0.75, 0, 0.95], bolt: [6, 0.16, 0.6, 0, 0.45] };
+const STYLE: Record<TrailId, [number, number, number, number, number]> = { fire: [1, 0.13, 0.4, 0, 0.6], dragon: [7, 0.13, 0.42, 0.44, 0.6], stars: [2, 0.16, 0.7, 0, 0.75], light: [3, 0.15, 0.24, 0, 0.9], aurora: [4, 0.14, 0.42, 0.24, 0.7], frost: [5, 0.16, 0.75, 0, 0.95], bolt: [6, 0.16, 0.6, 0, 0.45] };
 /** What flies off the board: [kind, puffs a second at full speed, seconds it lives, size, share of the rider's speed it keeps, rise, sideways spread]. Puffs keep most of the speed, so they stay in view behind the board instead of flashing past the camera. */
 type Puff = [number, number, number, number, number, number, number];
 const PUFFS: Record<TrailId, Puff[]> = {
   fire: [[0, 62, 0.5, 0.33, 0.8, 1.2, 0.55], [1, 46, 0.85, 0.03, 0.72, 2.1, 1.7], [2, 13, 0.95, 0.5, 0.74, 1.5, 0.5]],
   stars: [[0, 34, 0.75, 0.5, 0.78, 0.35, 0.7], [1, 58, 0.95, 0.12, 0.76, 0.9, 1.5]],
   light: [[1, 40, 0.5, 0.035, 0.7, 0.9, 1.6], [0, 16, 0.4, 0.34, 0.85, 0.15, 0.2]],
-  aurora: [[1, 26, 1.1, 0.05, 0.78, 1, 1.1]],
+  dragon: [[1, 15, 0.7, 0.022, 0.72, 1.3, 1.5]],
+  aurora: [[1, 6, 0.9, 0.03, 0.76, 0.35, 0.8]],
   frost: [[0, 26, 0.85, 0.46, 0.77, 0.45, 0.8], [1, 30, 1.1, 0.075, 0.76, 1, 1.4], [2, 46, 0.8, 0.42, 0, 0, 0.6]],
   bolt: [[0, 34, 0.13, 0.95, 0.86, 0, 0], [1, 60, 0.5, 0.028, 0.7, 1.9, 2.4], [2, 12, 0.3, 0.6, 0.86, 0.1, 0.2]],
 };
@@ -23,7 +24,7 @@ export class Trail {
   constructor(private id: TrailId, ink: [string, string]) {
     this.st = STYLE[id]; const g = new T.BufferGeometry(), idx: number[] = [], tall = this.st[3] > 0; this.pos = new T.BufferAttribute(new Float32Array(N * 6 * 3), 3); this.inf = new T.BufferAttribute(new Float32Array(N * 6 * 4), 4); this.pos.setUsage(T.DynamicDrawUsage); this.inf.setUsage(T.DynamicDrawUsage); g.setAttribute('position', this.pos); g.setAttribute('inf', this.inf);
     for (let i = 0; i < N - 1; i++) for (let s = 0; s < (tall ? 3 : 1); s++) { const q = i * 6 + s * 2; idx.push(q, q + 1, q + 6, q + 1, q + 7, q + 6); } g.setIndex(idx); const c1 = { value: new T.Color(ink[0]) }, c2 = { value: new T.Color(ink[1]) };
-    this.m = new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7, uniforms: { t: U.time, c1, c2 }, defines: { KIND: this.st[0] },
+    this.m = new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, ...(id === 'dragon' ? { blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation } as const : { blending: T.AdditiveBlending } as const), polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7, uniforms: { t: U.time, c1, c2 }, defines: { KIND: this.st[0] },
       vertexShader: 'attribute vec4 inf; varying vec4 v; varying float near; void main(){ v=inf; vec4 mv=viewMatrix*vec4(position,1.); near=smoothstep(.5,1.6,-mv.z); gl_Position=projectionMatrix*mv; }',
       // v: age 0..1, across 0..1 (up the curtain on the sides), distance along the path in metres, strip (0 road, 1 and 2 curtains) + strength
       fragmentShader: `uniform float t; uniform vec3 c1,c2; varying vec4 v; varying float near; ${NOISE}
@@ -32,23 +33,33 @@ export class Trail {
         #if KIND==1
           // the ground stays hot: a bright line that cools through orange to red, breaking into embers
           float hot=pow(mid,1.6)*(1.-age), n1=fb(vec2(z*5.,y*5.)), q=hot*(.55+.9*n1); c=mix(vec3(.5,.03,.0),mix(c1,vec3(1.,.42,.08),.4),smoothstep(.1,.45,q))*smoothstep(.04,.4,q)*1.15; c+=vec3(1.,.72,.28)*smoothstep(.5,.85,q)*1.6; c+=c2*step(.965,h(floor(vec2(z*24.,y*12.))))*(.5+.5*sin(t*9.+z*30.))*(1.-age)*mid*2.; c*=k;
+        #elif KIND==7
+          // the dragon: two low walls of fire, one along each side, so that the board between them stays in sight
+          if(road){ c=c1*pow(mid,1.5)*.34*fade*(.5+.7*fb(vec2(z*3.,y*4.)))*smoothstep(.06,.3,age); }
+          else { float f=fb(vec2(z*4.5,y*2.6-t*3.4)), q=clamp(f*1.55-y*1.25-age*.75+.12,0.,1.); c=(c1*1.9*smoothstep(.08,.45,q)+c2*2.*smoothstep(.4,.85,q))*k*smoothstep(0.,.1,age); c+=c2*2.4*step(.992,h(floor(vec2(z*26.,y*18.-t*12.))))*fade; }
         #elif KIND==2
           float d=fb(vec2(z*1.5-t*.25,y*2.2)), e=fb(vec2(z*3.1+9.,y*3.+t*.2)); c=mix(c1,c2,smoothstep(.3,.7,d))*smoothstep(.25,.8,e+mid*.4)*pow(mid,1.3)*1.05*fade; vec2 g=vec2(z*13.,y*8.), i=floor(g); float r=h(i); c+=mix(vec3(1.),c2,.3)*smoothstep(.16,.0,length(fract(g)-.5))*step(.86,r)*(.35+.65*pow(.5+.5*sin(t*(3.+r*6.)+r*60.),3.))*2.2*fade*smoothstep(.1,.5,mid);
         #elif KIND==3
           float l=abs(y-.2), r=abs(y-.8), run=pow(.5+.5*sin(z*3.2+t*11.),10.)*1.4+.75, soft=.0009; vec3 A=c1*(soft/(l*l+soft))*1.5+vec3(1.)*smoothstep(.034,.006,l)*1.5, B=c2*(soft/(r*r+soft))*1.5+vec3(1.)*smoothstep(.034,.006,r)*1.5; c=(A+B)*run*fade; c+=mix(c1,c2,smoothstep(.1,.9,y))*.2*pow(mid,.7)*fade;
         #elif KIND==4
-          if(road) c=mix(c1,c2,.5+.5*sin(z*.7+t*.8))*pow(mid,1.2)*.42*fade*(.6+.7*n(vec2(z*2.,y*3.+t*.5)));
-          else { float s2=st*7.3, base=.04+.12*n(vec2(z*1.1+t*.5,s2)), top=.55+.42*n(vec2(z*.9-t*.35,s2+3.)); float rays=.35+.65*pow(n(vec2(z*7.+t*.7,s2)),1.3)+.35*n(vec2(z*19.-t*1.1,s2+5.)); float b=smoothstep(base-.04,base+.05,y)*(1.-smoothstep(base+.05,top+.2,y)); vec3 hue=mix(c1,c2,smoothstep(.2,.8,y+.25*n(vec2(z*.8,t*.3)))); hue=mix(hue,vec3(1.,.35,.62),smoothstep(.62,1.,y)*.5); c=hue*b*rays*1.75*fade*smoothstep(0.,.07,age+.03); c+=mix(c1,vec3(1.),.45)*smoothstep(.06,.0,abs(y-base-.03))*rays*.9*fade; }
+          if(road) c=mix(c1,c2,.5+.5*sin(z*.5+t*.5))*pow(mid,1.6)*.3*fade*(.7+.5*n(vec2(z*1.4,y*2.+t*.3)));
+          else { float soft=n(vec2(z*.8-t*.3,st*7.3)); c=mix(c1,c2,clamp(y*.8+soft*.5-.1,0.,1.))*smoothstep(0.,.12,y)*sq(max(0.,1.-y))*(.45+.55*soft)*.62*fade*smoothstep(0.,.14,age); }
         #elif KIND==5
           vec2 q=cell(vec2(z*3.1,y*2.6)), w=cell(vec2(z*8.3+4.,y*6.7)); float grow=smoothstep(.0,.05,age), edge=smoothstep(.02,.4,mid-.5*n(vec2(z*4.,2.))*(.4+age)); c=(c1*.3*(.6+.6*n(vec2(z*6.,y*5.)))+vec3(.82,.95,1.)*(smoothstep(.07,.0,q.y)*.95+smoothstep(.06,.0,w.y)*.4))*edge*grow*fade; c+=vec3(1.)*step(.975,h(floor(vec2(z*30.,y*16.))))*(.3+.7*sin(t*8.+z*40.))*edge*fade*1.4;
         #else
           float s=floor(t*15.), fl=.55+.45*h(vec2(s,2.)); c=c2*pow(mid,1.8)*.5*fade*fl; for(int i=0;i<3;i++){ float o=float(i)*13.7, p=.5+(n(vec2(z*2.1+o,s*1.7+o))-.5)*.8+(n(vec2(z*7.+o,s+o))-.5)*.34+(n(vec2(z*23.+o,s))-.5)*.1, d=abs(y-p), on=step(.42,h(vec2(s+o,floor(z*.5)))); c+=(mix(c1,c2,.4)*.0022/(d*d+.0022)*.8+vec3(.92,.95,1.)*smoothstep(.03,.0,d)*1.9)*on*fade*(i==0?1.:.55); }
         #endif
-        c*=near; ${scrub('c')} if(max(c.r,max(c.g,c.b))<.004) discard; gl_FragColor=vec4(c,1.); }` });
+        c*=near; ${scrub('c')} if(max(c.r,max(c.g,c.b))<.004) discard;
+        #if KIND==7
+          gl_FragColor=vec4(c,clamp(max(c.r,c.g)*.85,0.,.92)); // covers what is behind it, so fire stays orange over blue water and white clouds
+        #else
+          gl_FragColor=vec4(c,1.);
+        #endif
+        }` });
     this.strip = new T.Mesh(g, this.m); this.strip.frustumCulled = false; this.strip.renderOrder = 19; this.strip.name = 'trail'; this.strip.layers.enable(1); this.strip.visible = false;
     // --- the puffs move by themselves on the graphics chip; the processor only writes the new ones
     const ig = new T.InstancedBufferGeometry(), quad = new T.PlaneGeometry(2, 2); ig.index = quad.index; ig.setAttribute('position', quad.attributes.position); this.at = [3, 3, 4, 1].map((n) => { const b = new T.InstancedBufferAttribute(new Float32Array(MAX * n), n); b.setUsage(T.DynamicDrawUsage); return b; }); this.at[2].array.fill(-99); ['iP', 'iV', 'iA', 'iK'].forEach((n, i) => ig.setAttribute(n, this.at[i])); ig.instanceCount = MAX;
-    this.am = new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation, uniforms: { t: U.time, c1, c2 }, defines: { KIND: this.st[0] },
+    this.am = new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendEquation: T.AddEquation, uniforms: { t: U.time, c1, c2 }, defines: { KIND: id === 'dragon' ? 1 : this.st[0] },
       vertexShader: `attribute vec3 iP,iV; attribute vec4 iA; attribute float iK; uniform float t; varying vec2 u; varying vec4 q; varying float near;
         void main(){ float el=t-iA.x, age=el/iA.y; u=position.xy; q=vec4(age,iK,iA.w,el); if(age<0.||age>=1.){ gl_Position=vec4(2.,2.,2.,1.); return; }
           float drag=1.7, go=(1.-exp(-drag*el))/drag, s=iA.z; vec3 p=iP; vec4 mv; vec3 vc=(viewMatrix*vec4(iV,0.)).xyz;

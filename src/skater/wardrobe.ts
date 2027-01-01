@@ -80,10 +80,10 @@ export const hairHex = (o: Outfit) => HAIRS[extrasOf(o).hair].hex;
 /** An outfit that certainly exists for this rider, whatever was asked for. */
 export const wear = (rider: CharId, id?: string | null): Outfit => { const { id: base, x } = readLook(id ?? ''), o = outfit(base), got = o && o.rider === rider ? o : outfits(rider).find((q) => !q.fabric) ?? MODELS.find((m) => m.rider === rider)!; return id?.includes('--') ? dressUp(got, x) : got; };
 export const isRider = (x: unknown): x is CharId => CHARS.some((c) => c.id === x);
-/** The characters the admin shows to players, the one new players start as first. */
-let cast: CharId[] = [...FIRST_RIDERS];
-export const setCast = (s: Cast) => { cast = openRiders(s); };
-export const roster = () => cast.map((id) => CHARS.find((c) => c.id === id)!), starter = () => cast[0];
+/** The characters the admin shows to players, in the admin's order, and the one new players start as. */
+let cast: CharId[] = [...FIRST_RIDERS], lead: CharId = FIRST_RIDERS[0];
+export const setCast = (s: Cast) => { cast = openRiders(s); lead = cast.includes(s.defaultRider) ? s.defaultRider : cast[0]; };
+export const roster = () => cast.map((id) => CHARS.find((c) => c.id === id)!), starter = () => lead;
 /** Whoever was asked for, if players may use them; otherwise the starter. */
 export const playable = (x: unknown): CharId => (cast.includes(x as CharId) ? (x as CharId) : starter());
 /** Company for a run: other shown characters first, then, when only a few are shown, familiar faces in different clothes. */

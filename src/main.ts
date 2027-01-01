@@ -18,7 +18,7 @@ import { RoomClient, type RoomEvent } from './race/net';
 import { curvature } from './race/track';
 import { backToStarter } from '../shared/riders';
 import { CHARS, isRider, mergeOutfits, playable, rivals, roster, setCast, setDresses, starter, wear, type Outfit } from './skater/wardrobe';
-import { siteOf } from './park/sites';
+import { mySite, setOrder } from './order';
 import { isRoad } from './race/roads';
 import { pack } from './core/pack';
 import { postRun, sendHeld } from './board';
@@ -52,7 +52,7 @@ async function load(kind: GameMode, net?: Grid) {
   try {
     if (kind === 'race') { const crew = net?.crew ?? solo(), names = crew.map(nameOf); race = await RaceMode.load(engine.r, engine.assets, engine.q, snd, crew, net?.names ?? names.map((n, i) => { const k = names.slice(0, i).filter((x) => x === n).length; return k ? `${n} ${k + 1}` : n; }), net ? 0 : ui.set.difficulty, net?.tune ?? site.race, net && room ? { room, slots: net.slots } : undefined, net?.season ?? ui.set.season, net?.road ?? ui.set.road, tick); race.onEvent = onRace; await tick('Warming the bearings'); await engine.use(race, warm); }
     else if (kind === 'city') { const { CityMode } = await import('./city/mode'); city = await CityMode.load(engine.r, engine.assets, engine.q, snd, tick); city.onEvent = onCity; await tick('Warming the bearings'); await engine.use(city, warm); }
-    else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, siteOf(store.getItem('ember.site')).id, tick); parkFit = ui.set.fit.id; park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
+    else { park = await ParkMode.load(engine.r, engine.assets, engine.q, snd, ui.set.fit, timed, site.park.seconds, ui.set.season, mySite().id, tick); parkFit = ui.set.fit.id; park.onEvent = onPark; await tick('Warming the bearings'); await engine.use(park, warm); }
     ui.loading(false);
   } finally { busy = false; }
 }
@@ -66,7 +66,7 @@ async function crewIn() { const r = race!; if (r.whole) return; busy = true; ui.
 let waited = false; // the wait for downloads is offered once per visit
 const play = (m: GameMode, t: boolean): Promise<void> => guard(async () => {
   if (busy) return; if (!waited && pack.pending) { waited = true; ui.downloads(() => void play(m, t)); return; } snd.start(); timed = t;
-  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season || race.road !== ui.set.road) await load('race'); else race.restart(ui.set.difficulty); await crewIn(); } else if (m === 'city') { if (!city) await load('city'); else if (city.phase !== 'attract') city.restart(true); } else if (!park || park.timed !== t || park.season !== ui.set.season || park.site.id !== siteOf(store.getItem('ember.site')).id || parkFit !== ui.set.fit.id) await load('park');
+  if (m === 'race') { if (!race || race.online || race.crew[0].id !== ui.set.fit.id || race.season !== ui.set.season || race.road !== ui.set.road) await load('race'); else race.restart(ui.set.difficulty); await crewIn(); } else if (m === 'city') { if (!city) await load('city'); else if (city.phase !== 'attract') city.restart(true); } else if (!park || park.timed !== t || park.season !== ui.set.season || park.site.id !== mySite().id || parkFit !== ui.set.fit.id) await load('park');
   const seen = store.getItem('ember.seen'); begin(m); if (!seen) { store.setItem('ember.seen', '1'); engine.paused = true; ui.how(() => { engine.paused = false; }); }
 });
 function begin(m: GameMode) { playing = m; pack.busy(true); engine.paused = false; input.clear(); ui.closeOver(); ui.hud(m, timed); music.enter(); if (m === 'race') race!.start(); else if (m === 'city') city!.start(quick); else park!.start(); quick = false; canvas.focus(); void wake();
@@ -165,9 +165,10 @@ void guard(async () => {
   try { engine = new Engine(canvas); } catch { ui.fail('This game needs WebGL 2. Turn on hardware acceleration or try another browser.'); return; }
   ui.loading(true, 0, 'Waxing up'); const cfg = fetch('/api/config', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).catch(() => null), [conf] = await Promise.all([cfg, document.fonts.load('900 40px "Big Shoulders Display Variable"').catch(() => {})]);
   let known = conf; try { if (conf) store.setItem('ember.site.last', JSON.stringify(conf)); else known = JSON.parse(store.getItem('ember.site.last') ?? 'null'); } catch { /* full or damaged storage */ } // a slow connection keeps the settings of the last visit
-  if (known) { site = cleanSettings(known.settings); mergeOutfits(known.outfits ?? []); setPrices(site.prices, site.sale, site.defaultRider); setCast(site); setDresses(site.dresses); } music.use(site.music.on, playlist(site.music)); if (import.meta.env.DEV && new URLSearchParams(location.search).has('city')) site = { ...site, city: true }; /* try the open city locally without the admin switch */
+  if (known) { site = cleanSettings(known.settings); mergeOutfits(known.outfits ?? []); setPrices(site.prices, site.sale, site.defaultRider); setCast(site); setDresses(site.dresses); setOrder(site.order); } music.use(site.music.on, playlist(site.music)); if (import.meta.env.DEV && new URLSearchParams(location.search).has('city')) site = { ...site, city: true }; /* try the open city locally without the admin switch */
   // a signed-in admin may ride roads, characters and clothes that are not published yet: /?try=snow, /?try=leo. Everyone else gets 401 here and sees the ordinary game.
   const want = new URLSearchParams(location.search).get('try'); if (want !== null) { const ok = import.meta.env.DEV || (await fetch('/api/admin/settings', { signal: AbortSignal.timeout(8000) }).then((r) => r.ok).catch(() => false)); if (ok) { site = { ...site, roads: Object.fromEntries(ROAD_IDS.map((r) => [r, true])) as Settings['roads'] }; if (isRoad(want)) ui.set.road = want; if (isRider(want)) { site = { ...site, defaultRider: want, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; tryOn = want; } else site = { ...site, riders: Object.fromEntries(CHARS.map((c) => [c.id, true])) as Settings['riders'] }; setCast(site); setDresses(DRESS_KEYS); ui.draft = true; } }
+  if (!isRoad(store.getItem('ember.road')) && !isRoad(want)) ui.set.road = openRoads(site)[0]; // somebody who never picked a road meets the first one on the admin's list
   ui.set.road = openRoad(site, ui.set.road); ui.site = site; if (site.maintenance) { ui.closed(site.maintenanceText); return; }
   if (!tryOn && backToStarter(site, store.getItem('ember.starter'))) { store.setItem('ember.starter', String(site.starterRound)); store.removeItem('ember.rider'); } // the admin sent everybody back to the starter; clothes, coins and purchases stay
   const s = store.getItem('ember.season') as Season | null; ui.set.season = s && site.seasons[s] ? s : site.defaultSeason; keepWorn(roster().flatMap((k) => { const id = store.getItem(`ember.fit.${k.id}`); return id ? [wear(k.id, id)] : []; })); ui.set.fit = tryOn ? wear(tryOn) : myFit(); if (!store.getItem('ember.gfx') && site.defaultGfx !== 'auto') engine.gfx = site.defaultGfx; ui.set.gfx = engine.gfx; engine.onFrame = frame; engine.onLost = () => { busy = true; ui.fail('This device ran out of graphics memory. Close other tabs or apps, then reload.'); };

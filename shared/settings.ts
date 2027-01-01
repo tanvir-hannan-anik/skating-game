@@ -5,10 +5,12 @@ import { cleanDresses, type DressKey } from './dresses';
 import { RIDERS_OPEN, cleanCast, type RiderId, type Riders } from './riders';
 export type SeasonId = 'clear' | 'autumn' | 'rain';
 /** Order matters only for menus. */
-export const ROAD_IDS = ['coast', 'mesa', 'riyadh', 'hill', 'snow', 'blossom', 'japan', 'korea', 'china', 'jungle'] as const;
+export const ROAD_IDS = ['coast', 'mesa', 'riyadh', 'hill', 'snow', 'blossom', 'japan', 'korea', 'china', 'jungle', 'marine'] as const;
 export type RoadId = (typeof ROAD_IDS)[number];
-/** Winding roads that stay hidden from players until the admin publishes them. */
-export const NEW_ROADS = ['snow', 'blossom', 'japan', 'korea', 'china', 'jungle'] as const;
+/** The roads that double back on themselves (race/lands.ts). */
+export const WINDING_ROADS = ['snow', 'blossom', 'japan', 'korea', 'china', 'jungle'] as const;
+/** Roads that stay hidden from players until the admin publishes them. */
+export const NEW_ROADS = [...WINDING_ROADS, 'marine'] as const;
 export const isNew = (r: RoadId) => (NEW_ROADS as readonly string[]).includes(r);
 export type Roads = Record<RoadId, boolean>;
 const ROADS_OPEN = Object.fromEntries(ROAD_IDS.map((r) => [r, !isNew(r)])) as Roads;

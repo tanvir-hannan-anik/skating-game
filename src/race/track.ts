@@ -11,7 +11,7 @@ const DS = 2, N = LENGTH / DS + 60, S0 = -60;
 
 /** All roads share one length and drop, so scores and race times compare. `hill`: city, forest, town, steel bridge. `coast`: grassy headlands above the sea. `mesa`: Monument Valley. `riyadh`: dunes, then the city. */
 export type { RoadId } from '../../shared/settings';
-import { isNew, type RoadId } from '../../shared/settings';
+import { WINDING_ROADS, type RoadId } from '../../shared/settings';
 export let road: RoadId = 'hill';
 /** Where the desert highway enters Riyadh. */
 export const GATE = 900;
@@ -38,14 +38,24 @@ const headingAt = (s: number) => {
   if (winding) { const f = clamp((s - S0) * 4, 0, TURNED.length - 1.001), i = Math.floor(f); return TURNED[i] + (TURNED[i + 1] - TURNED[i]) * (f - i); }
   if (road === 'mesa') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.44 * Math.sin(s / 215 + 0.6) + 0.25 * Math.sin(s / 78 + 1));
   if (road === 'riyadh') return smooth(40, 220, s) * (1 - smooth(2130, 2290, s)) * (0.48 * Math.sin(s / 190 + 2) + 0.24 * Math.sin(s / 84));
+  if (road === 'marine') return smooth(40, 220, s) * (1 - smooth(2140, 2290, s)) * (0.5 * Math.sin(s / 172 + 0.5) + 0.24 * Math.sin(s / 79 + 1.3)) - 0.95 * smooth(2430, 2600, s);
   if (road === 'coast') return smooth(40, 220, s) * (1 - smooth(2150, 2290, s)) * (0.6 * Math.sin(s / 163 + 0.4) + 0.34 * Math.sin(s / 77 + 2.2)) - 0.95 * smooth(2430, 2600, s);
   const w = smooth(40, 240, s) * (1 - smooth(CALM0, CALM1, s));
   return w * (0.62 * Math.sin(s / 150) + 0.3 * Math.sin(s / 71 + 1.3));
 };
+/** Marine Drive runs level, a few metres above the tide. The Reju Khal creek passes under it between CREEK0 and CREEK1. */
+export const SHORE = 6, CREEK0 = 1190, CREEK1 = 1262;
+export const creek = (s: number) => smooth(CREEK0 - 16, CREEK0 + 4, s) * (1 - smooth(CREEK1 - 4, CREEK1 + 16, s));
+/** 0..1 how close the hills come: 1 is a slope that starts right beside the road, 0 open fields with the hills behind them. */
+/** The one stretch, just past the bridge, where fishing boats stand in rows on both verges; the hills keep back there. */
+export const BOATS0 = 1296, BOATS1 = 1416;
+const keptBack = (s: number, a: number, b: number) => 1 - smooth(a - 26, a - 8, s) * (1 - smooth(b + 4, b + 24, s));
+export const cliff = (s: number) => Math.max(keptBack(s, BOATS0, BOATS1) * smooth(0.4, 0.58, noise2(s * 0.0062 + 2.3, 7.7)) * (1 - smooth(CREEK0 - 110, CREEK0 - 40, s) * (1 - smooth(CREEK1 + 40, CREEK1 + 110, s))) * smooth(60, 190, s) * (1 - smooth(2230, 2290, s)), smooth(2400, 2450, s));
 /** The hill without its rollers. */
 const trend = (s: number) => { const k = clamp(s / 2230); return lerp(76, 15, k * k * (3 - 2 * k) * 0.5 + k * 0.5); };
 const elevAt = (s: number) => {
   if (winding) return trend(s) + smooth(60, 200, s) * (1 - smooth(2060, 2230, s)) * (1.5 * Math.sin(s / 71) + 0.4 * Math.sin(s / 31));
+  if (road === 'marine') return SHORE + smooth(60, 200, s) * (1 - smooth(2100, 2260, s)) * (0.7 * Math.sin(s / 86) + 0.25 * Math.sin(s / 39)) + 1.1 * creek(s);
   if (road === 'mesa' || road === 'riyadh') return trend(s) + smooth(60, 200, s) * (1 - (road === 'mesa' ? smooth(2100, 2260, s) : smooth(GATE - 260, GATE - 20, s))) * (1.9 * Math.sin(s / 74) + 0.5 * Math.sin(s / 33));
   if (road === 'coast') { const k = clamp(s / 2230); return lerp(76, 15, k * k * (3 - 2 * k) * 0.5 + k * 0.5) + smooth(60, 200, s) * (1 - smooth(2100, 2260, s)) * (1.9 * Math.sin(s / 82) + 0.6 * Math.sin(s / 37)); }
   const w = smooth(60, 200, s) * (1 - smooth(CALM0, HILL, s));
@@ -60,7 +70,7 @@ function trace() {
 }
 trace();
 /** Everything in this module describes the chosen road from here on. Call it before building a race. */
-export function setRoad(r: RoadId) { if (r === road) return; road = r; winding = isNew(r); if (winding) turnsOf(r); trace(); if (winding) level(); }
+export function setRoad(r: RoadId) { if (r === road) return; road = r; winding = (WINDING_ROADS as readonly string[]).includes(r); if (winding) turnsOf(r); trace(); if (winding) level(); }
 /** Height of the country by world z for the winding roads: where bends double back it takes the lowest stretch, then it is smoothed. */
 const PB = 8, plainY: number[] = []; let plainZ = 0;
 function level() {
@@ -69,10 +79,12 @@ function level() {
   for (let i = 1; i < n; i++) y[i] = Math.min(y[i], y[i - 1]); for (let p = 0; p < 3; p++) y = y.map((_, i) => { let a = 0; for (let j = -7; j <= 7; j++) a += y[clamp(i + j, 0, n - 1)]; return a / 15; }); plainY.length = 0; for (const v of y) plainY.push(v - 7);
 }
 /** Height of the open country at world z, for the desert roads: it falls with the hill, a little below the road. */
-export function plain(z: number) { if (winding) { const f = clamp((plainZ - z) / PB, 0, plainY.length - 1.001), i = Math.floor(f); return lerp(plainY[i], plainY[i + 1], f - i); } let a = 0, b = N; while (b - a > 1) { const m = (a + b) >> 1; if (Z[m] > z) a = m; else b = m; } const s = S0 + a * DS + (Z[a] - z > 0 ? Math.min(DS, Z[a] - z) : 0); return trend(s) - (road === 'riyadh' ? lerp(4.5, 2.2, smooth(GATE - 200, GATE + 60, s)) : 4.5); }
+export function plain(z: number) { if (road === 'marine') return SHORE - 3; if (winding) { const f = clamp((plainZ - z) / PB, 0, plainY.length - 1.001), i = Math.floor(f); return lerp(plainY[i], plainY[i + 1], f - i); } let a = 0, b = N; while (b - a > 1) { const m = (a + b) >> 1; if (Z[m] > z) a = m; else b = m; } const s = S0 + a * DS + (Z[a] - z > 0 ? Math.min(DS, Z[a] - z) : 0); return trend(s) - (road === 'riyadh' ? lerp(4.5, 2.2, smooth(GATE - 200, GATE + 60, s)) : 4.5); }
 export interface P3 { x: number; y: number; z: number }
 export const heading = headingAt;
 export const slope = (s: number) => (elevAt(s + 1) - elevAt(s - 1)) / 2;
+/** What pulls a rider along. Marine Drive is level, so the wind from behind stands in for the hill and times compare with the other roads. */
+export const pull = (s: number) => (road === 'marine' ? slope(s) + (trend(s + 1) - trend(s - 1)) / 2 : slope(s));
 export const curvature = (s: number) => (headingAt(s + 2) - headingAt(s - 2)) / 4;
 export const roadY = elevAt;
 export function centre(s: number) {
@@ -91,9 +103,9 @@ export const HEAD = { x: 330, z: -1010 };
 export type Zone = 'city' | 'forest' | 'town' | 'bridge';
 export const zoneAt = (s: number): Zone => (road === 'riyadh' ? (s < GATE ? 'forest' : 'city') : road !== 'hill' ? 'forest' : s < CITY ? 'city' : s < TOWN0 ? 'forest' : s < TOWN1 ? 'town' : s < BRIDGE0 - 10 ? 'forest' : s < BRIDGE1 + 10 ? 'bridge' : 'town');
 /** Stretches of the coast road with a guard rail on the seaward side: the outsides of right-to-left bends. */
-export const railed = (s: number) => road === 'hill' || (road === 'coast' && s > 90 && s < 2140 && curvature(s) < -0.0026);
+export const railed = (s: number) => road === 'hill' || (road === 'marine' && s > CREEK0 - 8 && s < CREEK1 + 8) || (road === 'coast' && s > 90 && s < 2140 && curvature(s) < -0.0026);
 /** How far from the centre line a rider can go. */
-export const reach = (s: number, side: number) => (zoneAt(s) === 'bridge' ? 7.1 : hasWalk(s) ? WALK - 0.25 : road !== 'hill' ? (side > 0 && railed(s) ? 8.15 : 10.3) : side > 0 ? 8.15 : 11);
+export const reach = (s: number, side: number) => (zoneAt(s) === 'bridge' ? 7.1 : hasWalk(s) ? WALK - 0.25 : road !== 'hill' ? ((side > 0 || road === 'marine') && railed(s) ? 8.15 : 10.3) : side > 0 ? 8.15 : 11);
 /** 0..1 how built-up the surroundings are (smooth, for terrain). */
 export const urban = (s: number) => Math.max(1 - smooth(CITY - 10, CITY + 80, s), smooth(TOWN0 - 60, TOWN0 + 30, s) * (1 - smooth(TOWN1 - 30, TOWN1 + 50, s)), smooth(BRIDGE1, BRIDGE1 + 60, s));
 export const hasWalk = (s: number) => { const z = zoneAt(s); return z === 'city' || z === 'town'; };
@@ -113,6 +125,12 @@ export function terrain(s: number, t: number, x: number, z: number) {
     const a = Math.abs(t), y = elevAt(s), g = plain(z) - y, n = fbm(x * 0.013 + 4, z * 0.013 + 60, 3) - 0.5, city = road === 'riyadh' ? smooth(GATE - 90, GATE - 10, s) : 0;
     const dune = road === 'riyadh' ? Math.pow(Math.max(0, fbm(x * 0.011 + 30, z * 0.017 + 70, 3) - 0.42), 1.2) * (t < 0 ? 62 : 34) : Math.max(0, n) * 16, wild = lerp(smooth(9.5, 26, a) * (n * 5 + dune), g + 0.6 + dune * (1 - smooth(74, 99, a)), smooth(26, 92, a));
     return Math.max(lerp(wild, lerp(0.12, g + 0.5, smooth(62, 99, a)), city), g + 0.35);
+  }
+  if (road === 'marine') { // hills or fields on the left, dunes, beach and tide line on the right, one creek across
+    const a = Math.abs(t), y = elevAt(s), n = fbm(x * 0.021 + 4, z * 0.021 + 9, 3) - 0.5, w = creek(s); let h: number;
+    if (t < 0) { const c = cliff(s), field = -1.5 * smooth(11, 17, a) + smooth(60, 104, a) * (17 + n * 34), hill = Math.pow(smooth(11.5, 30, a), 0.8) * (13 + n * 15) + smooth(26, 90, a) * (23 + n * 30); h = lerp(field, hill, c); }
+    else h = -(y + 0.4) * clamp((a - 11) / 62) - 4 * smooth(73, 118, a) + n * 0.6 * smooth(13, 22, a) * (1 - smooth(40, 60, a)); // one even slope, so that the whole beach shows from the road
+    return lerp(h, -(y + 1.6), w * smooth(9.4, 12.5, a));
   }
   if (road === 'coast') { // mounds inland that dip now and then to let the bay through, a grassy shelf and then the shore on the other side
     const a = Math.abs(t), y = elevAt(s), n = fbm(x * 0.016 + 4, z * 0.016, 3) - 0.5, open = smooth(0.4, 0.66, noise2(s * 0.0075 + 3.7, 1.9));

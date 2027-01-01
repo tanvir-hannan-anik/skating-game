@@ -1,6 +1,6 @@
 import { clamp, damp, rng, smooth } from '../core/noise';
 import { RIDE_DIMS, rideOf } from './traffic';
-import { BRIDGE0, BRIDGE1, CURB, FINISH, LANES, ROAD_HALF, START, curvature, hasWalk, LENGTH, reach, road, slope, zoneAt } from './track';
+import { BRIDGE0, BRIDGE1, CURB, FINISH, LANES, ROAD_HALF, START, curvature, hasWalk, LENGTH, pull, reach, road, zoneAt } from './track';
 
 export interface SkInput { steer: number; push: boolean; brake: boolean; jump: boolean; slide: boolean; trick: boolean }
 export type SkState = 'ride' | 'air' | 'bail';
@@ -119,7 +119,7 @@ export class RaceSim {
 
   private move(k: Skater, i: SkInput, dt: number) {
     k.safe = Math.max(0, k.safe - dt); k.bumpT = Math.max(0, k.bumpT - dt);
-    const sl = slope(k.s), cur = curvature(k.s), wasX = k.x;
+    const sl = pull(k.s), cur = curvature(k.s), wasX = k.x;
     if (k.state === 'bail') {
       k.bailT += dt; k.v = Math.max(0, k.v - (k.bailT < 0.9 ? 9 : 16) * dt); k.vx *= Math.exp(-3 * dt); k.h = Math.max(0, k.h + k.vh * dt); k.vh -= G * dt;
       k.s += k.v * dt; k.x = clamp(k.x + k.vx * dt, -this.edge(k.s, -1), this.edge(k.s, 1));

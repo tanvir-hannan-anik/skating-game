@@ -1,5 +1,5 @@
 import { RIDER_IDS, RIDERS_OPEN, type Riders } from '../../shared/riders';
-import { NEW_ROADS, type RoadId, type Roads, type SeasonId } from '../../shared/settings';
+import { NEW_ROADS, WINDING_ROADS, type RoadId, type Roads, type SeasonId } from '../../shared/settings';
 import { SKIES } from '../race/roads';
 import type { Outfit } from '../skater/wardrobe';
 import { bodyOf, headOf } from '../skater/dresses';
@@ -15,7 +15,7 @@ export function rank(p: string, n: Now): number {
   if (p.startsWith('/assets/sky/')) { return SKIES[n.road].some((s) => p.endsWith(`/${s}.webp`)) ? 0 : 2; } if (c) return `${c[1]}-${c[2]}` === (n.rider.dress ? headOf(n.rider.rider) : n.rider.model) ? 0 : c[1] === n.rider.rider ? 2 : 4; return 3;
 }
 /** Files that only roads still waiting to be published need. */
-const waiting = (p: string, roads?: Roads) => { const shut = NEW_ROADS.filter((r) => !roads?.[r]), open = Object.keys(SKIES).filter((r) => !(shut as string[]).includes(r)) as RoadId[]; if (/^\/(js\/(lands|rides)-|assets\/lands\/)/.test(p)) return shut.length === NEW_ROADS.length; const card = /^\/assets\/ui\/road-([a-z]+)\./.exec(p); if (card) return (shut as string[]).includes(card[1]); const sky = /^\/assets\/sky\/([a-z-]+)\./.exec(p)?.[1]; return !!sky && shut.some((r) => SKIES[r].includes(sky)) && !open.some((r) => SKIES[r].includes(sky)); };
+const waiting = (p: string, roads?: Roads) => { const shut = NEW_ROADS.filter((r) => !roads?.[r]), open = Object.keys(SKIES).filter((r) => !(shut as string[]).includes(r)) as RoadId[]; const winding = WINDING_ROADS.some((r) => roads?.[r]), marine = !!roads?.marine; if (/^\/(js\/lands-|assets\/lands\/)/.test(p)) return !winding; if (/^\/js\/(marine|desi)-/.test(p)) return !marine; if (/^\/js\/rides-/.test(p)) return !winding && !marine; const card = /^\/assets\/ui\/road-([a-z]+)\./.exec(p); if (card) return (shut as string[]).includes(card[1]); const sky = /^\/assets\/sky\/([a-z-]+)\./.exec(p)?.[1]; return !!sky && shut.some((r) => SKIES[r].includes(sky)) && !open.some((r) => SKIES[r].includes(sky)); };
 /** Models and pictures of characters the admin does not show. */
 const absent = (p: string, riders: Riders = RIDERS_OPEN) => { const m = /^\/assets\/(?:char\/|ui\/(?:face|fit)-)([a-z]+)[-.]/.exec(p); return !!m && (RIDER_IDS as readonly string[]).includes(m[1]) && !riders[m[1] as keyof Riders]; };
 /** What a player can use: of the clothes for everyone only those the admin shows, cut for the player's own character (the rest come when somebody is dressed in them), no hidden characters, no admin pages or fitting room, nothing of the open city while it is closed, nothing of roads that are not published. */

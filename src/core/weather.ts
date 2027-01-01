@@ -53,7 +53,13 @@ const JAPAN: Record<Season, Look> = { clear: { ...COAST.clear, leaves: PETAL, fl
 const KOREA: Record<Season, Look> = { clear: { ...COAST.clear, sky: 'mesa-clear', leaves: GINKGO, fog: [0.66, 0.76, 0.86], fogD: 0.00036, falling: 0.7, sun: S(-124, 42) }, autumn: { ...COAST.autumn, sky: 'mesa-dusk', leaves: GINKGO, fog: [0.86, 0.5, 0.42], fogD: 0.00036, falling: 1.1, sun: S(-120, 25), cloud: 0.2 }, rain: { ...COAST.rain, leaves: GINKGO, falling: 0.3 } };
 const CHINA: Record<Season, Look> = { clear: { ...COAST.clear, sky: 'china-mist', fog: [0.74, 0.82, 0.8], fogD: 0.0008, falling: 0.35, sun: S(-126, 44), cloud: 0.3 }, autumn: { ...COAST.autumn, sky: 'riyadh-dusk', fog: [0.6, 0.38, 0.44], fogD: 0.0006, falling: 0.7, sun: S(-118, 24), cloud: 0, grade: { ...COAST.autumn.grade, bloom: 0.55 } }, rain: { ...COAST.rain, falling: 0.2 } };
 const JUNGLE: Record<Season, Look> = all({ clear: { ...COAST.clear, fog: [0.5, 0.7, 0.62], fogD: 0.0013, sun: S(-130, 54), cloud: 0.7, shafts: 0.2 }, autumn: { ...COAST.autumn, sky: 'mesa-dusk', fog: [0.72, 0.5, 0.36], fogD: 0.0012, sun: S(-124, 28) }, rain: { ...COAST.rain, fog: [0.38, 0.5, 0.48], fogD: 0.0024 } }, { leaves: GRN, falling: 0.5 });
-export const ROAD_LOOKS = { hill: RACE, coast: COAST, mesa: MESA, riyadh: RIYADH, snow: SNOW, blossom: BLOSSOM, japan: JAPAN, korea: KOREA, china: CHINA, jungle: JUNGLE };
+/** Marine Drive, Cox's Bazar. In `autumn` the sun goes down over the Bay of Bengal, ahead and to the right. */
+const MARINE: Record<Season, Look> = {
+  clear: { ...COAST.clear, sky: 'mesa-clear', leaves: GRN, fog: [0.6, 0.76, 0.86], fogD: 0.00034, dust: 0xd9c49a, sun: S(-112, 46), cloud: 0.35, falling: 0.08, puddles: 0.9 },
+  autumn: { ...COAST.autumn, sky: 'mesa-dusk', leaves: GRN, fog: [0.95, 0.6, 0.42], fogD: 0.0004, dust: 0xd9b088, sun: S(52, 21), cloud: 0, falling: 0.15 },
+  rain: { ...COAST.rain, leaves: WETG, falling: 0.1 },
+};
+export const ROAD_LOOKS = { hill: RACE, coast: COAST, mesa: MESA, riyadh: RIYADH, snow: SNOW, blossom: BLOSSOM, japan: JAPAN, korea: KOREA, china: CHINA, jungle: JUNGLE, marine: MARINE };
 /** A stadium after dark: floodlights and neon carry the scene, the season still decides rain and puddles. */
 export const atNight = (l: Look): Look => ({ ...l, sky: 'sunset', sun: S(-120, 52), key: 0xc4d4ff, keyI: 2.3, glow: [0.55, 0.62, 0.95], hemi: [0x6470b8, 0x40304a, 0.95], fog: [0.045, 0.05, 0.12], fogD: Math.max(l.fogD, 0.0032), mist: l.mist * 0.5, skyK: 0.13, env: 0.55, cloud: 0, shafts: 0, dust: 0x8a90b0, ambLeaf: [0.2, 0.2, 0.32], water: 0x101a3a, grade: { lo: [0.94, 0.95, 1.12], hi: [1.02, 0.99, 1.04], sat: 1.22, con: 0.24, bloom: 0.95, exposure: 1.25, ao: 1.8 } });
 /** The stadium keeps its own light but obeys the same weather rules. */
